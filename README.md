@@ -1,0 +1,46 @@
+# SCHIT
+
+Star Citizen Helper: Industrialist Toolkit. A self-hosted site for finding what to craft, which missions award the
+blueprint, and where to mine the ingredients. It includes a quantum exit planner for the Aaron Halo's density bands.
+
+## Install
+
+You need [Docker Desktop](https://www.docker.com/products/docker-desktop/) and Git. While this repo is private, you also
+need a GitHub account that has been invited to it.
+
+```bash
+git clone https://github.com/AdmiralSnowDog/StarCitizenHelperIndustrialistTool.git
+cd StarCitizenHelperIndustrialistTool
+docker compose up -d --build
+```
+
+Open http://localhost:8770. The first start downloads the game data. The site is usable within about a minute;
+drop chances and quality effects fill in over the next few minutes.
+
+To update later: `git pull`, then `docker compose up -d --build` again.
+
+Without Docker: `python3 service.py` (Python 3.9 or newer, nothing to install).
+
+## What's in it
+
+- **Search** across blueprints, ores, mining places and missions.
+- **Blueprints**: ingredients, craft time, best mining places for each ingredient, missions that award it, and drop chances.
+- **Missions**: who gives them, rank needed, and every blueprint they can award.
+- **Ores**: where each one is, its share of rocks there, and its scan signature.
+- **Halo maps**: Aaron Halo (Stanton), Glaciem Ring and Keeger Belt (Nyx), and Akiro Cluster (Pyro).
+- **Looks**: a light mode, and nineteen dark styles: Captain Hober (what new visitors get), Origin, RSI, Anvil, Drake, LCARS, Star Wars, Aliens, Outland, 2001 / 2010, Silent Running, The Matrix, Akira, Robotech, Robotech Genesis, Cowboy Bebop, Blade Runner, Terminator and Battle Beyond the Stars. "Set as default" makes the page always open in that look; without one it opens in the last look used. Both are remembered per browser.
+
+## Where the data comes from
+
+- [Star Citizen Wiki API](https://api.star-citizen.wiki): blueprints, missions, ores and map coordinates. SCHIT checks for a
+  new game version once a day and downloads everything again when there is one, or weekly. "Update now" in the footer forces it.
+- [CaptSheppard's survey](https://cstone.space/resources/knowledge-base/65-aaron-halo-detailed-shape-and-density-survey)
+  at Cornerstone (game version 3.16.1, 2022): the ten Aaron Halo bands, in `halo.json`. If the belt changes, edit that file.
+
+## Known limits
+
+- Many blueprints have no mission in the game data. SCHIT says "None known" instead of guessing.
+- There is no published density survey for the Nyx rings, so they have no bands.
+- The API has no coordinates for Akiro Cluster, so it isn't drawn.
+
+An unofficial fan tool, not affiliated with Cloud Imperium. The data's terms allow non-commercial use only, with credit.

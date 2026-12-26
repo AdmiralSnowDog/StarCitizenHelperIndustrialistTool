@@ -1,0 +1,15 @@
+services:
+  schit:
+    build: .
+    image: schit
+    container_name: schit
+    ports:
+      # This computer only. To let others on your network use it, change this to "8770:8770".
+      - "127.0.0.1:8770:8770"
+    volumes:
+      - data:/data   # the downloaded game data; survives rebuilds
+    restart: unless-stopped
+    init: true
+
+volumes:
+  data:

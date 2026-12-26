@@ -1,0 +1,341 @@
+#!/usr/bin/env python3
+"""SCHIT: the Star Citizen Helper: Industrialist Toolkit. Serves the page and its JSON API.
+
+    docker compose up -d --build     run it in Docker, then open http://localhost:8770
+    python3 service.py               run it directly
+"""
+
+import argparse
+import json
+import re
+import threading
+import traceback
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlsplit
+
+import routes
+import sync
+
+HERE = Path(__file__).parent
+WEB = HERE / "web"
+HALO = json.loads((HERE / "halo.json").read_text())
+BANDS = {b["band"]: b for b in HALO["aaron_halo"]["bands"]}
+PAGE = 50
+FILES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"), "/maps.js": ("maps.js", "text/javascript"),
+         "/theme.js": ("theme.js", "text/javascript"), "/style.css": ("style.css", "text/css"), "/icon.svg": ("icon.svg", "image/svg+xml"),
+         **{f"/logo-{n}.png": (f"logo-{n}.png", "image/png") for n in ("default", "origin", "rsi", "anvil", "robotech", "genesis", "akira", "bebop", "silentrunning", "bladerunner", "battlebeyond")}}
+
+
+class Problem(Exception):
+    """A request we can explain: (HTTP status, message)."""
+
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+def match(text):
+    """What someone typed, as a full-text query: every word, as a prefix."""
+    return " ".join(f'"{w}"*' for w in re.findall(r"\w+", text or ""))
+
+
+def rows(db, sql, args=()):
+    return [dict(r) for r in db.execute(sql, args)]
+
+
+def one(db, table, uid):
+    found = rows(db, f"SELECT * FROM {table} WHERE id = ?", (uid,))
+    if not found:
+        raise Problem(404, "Nothing here has that address. It may have changed in a newer game version.")
+    return found[0]
+
+
+def number(q, name, default):
+    try:
+        return int(q.get(name, default))
+    except ValueError:
+        raise Problem(400, f"{name} must be a number") from None
+
+
+def paged(db, select, body, args, order, page):
+    total = db.execute(f"SELECT count(*) FROM ({select} {body})", args).fetchone()[0]
+    items = rows(db, f"{select} {body} ORDER BY {order} LIMIT {PAGE} OFFSET ?", (*args, PAGE * max(page, 0)))
+    return {"total": total, "page": page, "size": PAGE, "items": items}
+
+
+def status(db, q):
+    listed = lambda sql: [r[0] for r in db.execute(sql)]
+    return {
+        "sync": sync.STATE, "meta": sync.read_meta(),
+        "counts": {t: db.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in ("blueprint", "mission", "ore")},
+        "types": listed("SELECT DISTINCT type_label FROM blueprint WHERE type_label IS NOT NULL ORDER BY 1"),
+        "ingredients": listed("SELECT DISTINCT name FROM ingredient ORDER BY 1"),
+        "scopes": listed("SELECT DISTINCT scope FROM mission WHERE scope IS NOT NULL ORDER BY 1"),
+    }
+
+
+def search(db, q):
+    terms = match(q.get("q"))
+    if not terms:
+        return {"groups": []}
+    groups = []
+    for kind in ("ore", "place", "blueprint", "mission"):
+        # Many contracts share a title, so list each title once.
+        found = rows(db, """SELECT id, title, body FROM (SELECT id, title, body, bm25(search, 0, 0, 10, 1) AS score FROM search
+                            WHERE search MATCH ? AND kind = ? ORDER BY score LIMIT 400) GROUP BY title ORDER BY min(score), title""",
+                     (terms, kind))
+        if found:
+            groups.append({"kind": kind, "total": len(found), "items": found[:8]})
+    return {"groups": groups}
+
+
+def blueprints(db, q):
+    where, args = ["1"], []
+    if match(q.get("q")):
+        where.append("b.id IN (SELECT id FROM search WHERE search MATCH ? AND kind = 'blueprint')")
+        args.append(match(q["q"]))
+    if q.get("type"):
+        where.append("b.type_label = ?")
+        args.append(q["type"])
+    if q.get("ingredient"):
+        where.append("b.id IN (SELECT blueprint FROM ingredient WHERE name = ?)")
+        args.append(q["ingredient"])
+    live = "SELECT r.blueprint FROM reward r JOIN mission m ON m.id = r.mission WHERE m.released"
+    source = {"mission": f"b.id IN ({live})", "default": "b.is_default",
+              "none": f"NOT b.is_default AND b.id NOT IN ({live})"}.get(q.get("source"))
+    if source:
+        where.append(source)
+    out = paged(db, """SELECT b.id, b.name, b.type_label, b.seconds, b.is_default, (SELECT count(DISTINCT m.title) FROM reward r
+                       JOIN mission m ON m.id = r.mission WHERE r.blueprint = b.id AND m.released) AS missions""",
+                f"FROM blueprint b WHERE {' AND '.join(where)}", args, "b.name COLLATE NOCASE, b.id", number(q, "page", 0))
+    for b in out["items"]:
+        b["ingredients"] = rows(db, "SELECT name, quantity, scu FROM ingredient WHERE blueprint = ?", (b["id"],))
+    return out
+
+
+def best_places(db, ore, limit=4):
+    """Where the ore is the rock you scan for, likeliest first; one row per kind of place with the same odds."""
+    return rows(db, """SELECT place, system, method, share_pct, signature FROM deposit WHERE ore = ? AND main
+                       GROUP BY place ORDER BY share_pct DESC, group_pct DESC, kind = 'Star' DESC, place LIMIT ?""", (ore, limit))
+
+
+def blueprint(db, uid):
+    b = one(db, "blueprint", uid)
+    b["dismantle"] = json.loads(b["dismantle"])
+    b["ingredients"] = rows(db, """SELECT i.name, i.kind, i.quantity, i.scu, o.id AS ore FROM ingredient i
+                                   LEFT JOIN ore o ON o.name = i.name WHERE i.blueprint = ?""", (uid,))
+    for i in b["ingredients"]:
+        i["places"] = best_places(db, i["ore"]) if i["ore"] else []
+    detail = db.execute("SELECT parts FROM detail WHERE blueprint = ?", (uid,)).fetchone()
+    b["parts"] = json.loads(detail["parts"]) if detail else None
+    b["missions"] = rows(db, """SELECT min(m.id) AS id, m.title, m.faction, m.scope, m.systems, m.legal, m.released,
+        count(*) AS variants, min(r.chance) AS chance_min, max(r.chance) AS chance_max, group_concat(DISTINCT m.min_rank) AS ranks
+        FROM reward r JOIN mission m ON m.id = r.mission WHERE r.blueprint = ?
+        GROUP BY m.title, m.faction, m.systems, m.released
+        ORDER BY m.released DESC, max(r.chance) DESC, m.title""", (uid,))
+    return b
+
+
+def missions(db, q):
+    where, args = ["1"], []
+    if match(q.get("q")):
+        # Match the contract itself, or a blueprint it can award.
+        where.append("""(id IN (SELECT id FROM search WHERE search MATCH ? AND kind = 'mission') OR id IN
+            (SELECT mission FROM reward WHERE blueprint IN (SELECT id FROM search WHERE search MATCH ? AND kind = 'blueprint')))""")
+        args += [match(q["q"]), "title : (" + match(q["q"]) + ")"]
+    if q.get("system"):
+        where.append("systems LIKE ?")
+        args.append(f"%{q['system']}%")
+    if q.get("scope"):
+        where.append("scope = ?")
+        args.append(q["scope"])
+    if q.get("all") != "1":
+        where.append("released")
+    return paged(db, """SELECT min(id) AS id, title, faction, scope, systems, legal, released, count(*) AS variants,
+        group_concat(DISTINCT min_rank) AS ranks, (SELECT count(*) FROM reward WHERE mission = min(mission.id)) AS blueprints""",
+                 f"FROM mission WHERE {' AND '.join(where)} GROUP BY title, faction, systems, released", args,
+                 "title COLLATE NOCASE, faction", number(q, "page", 0))
+
+
+def mission(db, uid):
+    m = one(db, "mission", uid)
+    m["blueprints"] = rows(db, """SELECT b.id, b.name, b.type_label, r.chance FROM reward r JOIN blueprint b ON b.id = r.blueprint
+                                  WHERE r.mission = ? ORDER BY r.chance DESC, b.name""", (uid,))
+    m["variants"] = rows(db, """SELECT id, min_rank, max_rank, reputation, (SELECT count(*) FROM reward WHERE mission = mission.id)
+        AS blueprints FROM mission WHERE title = ? AND faction IS ? AND systems = ? AND released = ? ORDER BY reputation, id""",
+                         (m["title"], m["faction"], m["systems"], m["released"]))
+    return m
+
+
+def ores(db, q):
+    return {"items": rows(db, """SELECT o.id, o.name, o.tier, o.methods, o.instability, o.resistance,
+        (SELECT group_concat(DISTINCT system) FROM deposit WHERE ore = o.id) AS systems,
+        (SELECT group_concat(DISTINCT signature) FROM deposit WHERE ore = o.id AND main) AS signatures,
+        (SELECT max(share_pct) FROM deposit WHERE ore = o.id AND main) AS best,
+        (SELECT count(DISTINCT blueprint) FROM ingredient WHERE name = o.name) AS blueprints
+        FROM ore o ORDER BY o.name""")}
+
+
+def ore(db, uid):
+    o = one(db, "ore", uid)
+    o["deposits"] = rows(db, "SELECT * FROM deposit WHERE ore = ? ORDER BY main DESC, share_pct DESC, group_pct DESC, place", (uid,))
+    o["blueprints"] = db.execute("SELECT count(DISTINCT blueprint) FROM ingredient WHERE name = ?", (o["name"],)).fetchone()[0]
+    return o
+
+
+def place_ores(db, name):
+    return rows(db, """SELECT o.id, o.name, o.tier, d.* FROM deposit d JOIN ore o ON o.id = d.ore WHERE d.place = ?
+                       ORDER BY d.method, d.main DESC, d.share_pct DESC, o.name""", (name,))
+
+
+def place(db, name):
+    found = place_ores(db, name)
+    if not found:
+        raise Problem(404, "No mining data for that place.")
+    field = next((f["id"] for f in HALO["fields"] if f["place"] == name), None)
+    return {"name": name, "system": found[0]["system"], "kind": found[0]["kind"], "parent": found[0]["parent"],
+            "sites": max(r["sites"] for r in found), "field": field, "ores": found}
+
+
+def quantum_stops(db):
+    """Stanton starmap destinations a hauler would route between: planets, moons, stations and gateways."""
+    return {r["name"]: r for r in rows(db, """SELECT name, type, x, y, z FROM marker WHERE system = 'stanton' AND quantum
+        AND NOT hidden AND (type IN ('Planet', 'Moon') OR type LIKE 'Manmade%') AND name NOT LIKE 'Comm Array%'
+        AND name NOT LIKE 'Wikelo%' AND name NOT LIKE 'The %' AND name NOT LIKE 'Security Post%' AND name NOT LIKE 'Covalex%'
+        ORDER BY name""")}
+
+
+def halo(db, q):
+    fields = []
+    for f in HALO["fields"]:
+        fields.append({**f, "ores": [o for o in place_ores(db, f["place"]) if o["main"]]})
+    systems = {}
+    for system in ("stanton", "nyx", "pyro"):
+        systems[system] = {
+            "planets": rows(db, "SELECT name, x, y FROM marker WHERE system = ? AND type = 'Planet'", (system,)),
+            "stops": rows(db, """SELECT DISTINCT name, x, y FROM marker WHERE system = ? AND NOT hidden AND quantum
+                AND (name LIKE '%Gateway' OR name LIKE '__R-L_ %' OR name LIKE '___-L_ %' OR name IN ('Levski', 'Checkmate', 'Ruin Station')
+                     OR name LIKE 'Transit Point%' OR name LIKE 'People''s Service%')""", (system,)),
+            "rocks": rows(db, """SELECT DISTINCT round(x) AS x, round(y) AS y FROM marker WHERE system = ?
+                AND type LIKE 'Asteroid%' AND name NOT LIKE '%Base%' AND name NOT LIKE '%Station%'""", (system,)),
+        }
+    return {"halo": HALO["aaron_halo"], "fields": fields, "systems": systems, "stops": list(quantum_stops(db))}
+
+
+def halo_routes(db, q):
+    stops = quantum_stops(db)
+    band = BANDS.get(number(q, "band", 5))
+    if q.get("from") not in stops or not band:
+        raise Problem(400, "Pick a starting point and a band from 1 to 10.")
+    at = lambda r: (r["x"], r["y"], r["z"])
+    bodies = [{"name": b["name"], "radius": b["radius"], "at": (b["x"], b["y"], b["z"])} for b in rows(db, """
+        SELECT b.name, b.radius, m.x, m.y, m.z FROM body b JOIN marker m ON m.name = b.name AND m.system = b.system
+        AND m.type IN ('Star', 'Planet', 'Moon') WHERE b.system = 'stanton'""")]
+    start, found = stops[q["from"]], []
+    for name, dest in stops.items():
+        if name == q["from"]:
+            continue
+        passes = routes.crossings(at(start), at(dest), band)
+        if passes:
+            found.append({"to": name, "type": dest["type"], "at": at(dest), "passes": passes,
+                          "blocked": routes.blockers(at(start), at(dest), bodies)})
+    # Clear routes to the densest line first, then the ones that forgive a late exit.
+    found.sort(key=lambda r: (bool(r["blocked"]), not r["passes"][0]["reaches_peak"], -r["passes"][0]["window"]))
+    return {"from": {"name": q["from"], "at": at(start)}, "band": band, "routes": found}
+
+
+LISTS = {"status": status, "search": search, "blueprints": blueprints, "missions": missions, "ores": ores, "halo": halo,
+         "routes": halo_routes}
+SINGLE = {"blueprint": blueprint, "mission": mission, "ore": ore, "place": place}
+
+
+def answer(path, q):
+    parts = [unquote(p) for p in path.split("/")[2:]]
+    if parts == ["health"]:
+        return {"ok": True}
+    if not sync.DB.exists():
+        if parts == ["status"]:
+            return {"sync": sync.STATE, "meta": {}, "counts": {}, "types": [], "ingredients": [], "scopes": []}
+        raise Problem(503, "The first download of game data is still running.")
+    db = sync.connect()
+    try:
+        if len(parts) == 1 and parts[0] in LISTS:
+            return LISTS[parts[0]](db, q)
+        if len(parts) == 2 and parts[0] in SINGLE:
+            return SINGLE[parts[0]](db, parts[1])
+    finally:
+        db.close()
+    raise Problem(404, "No such address.")
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "schit"
+
+    def reply(self, code, body, kind="application/json"):
+        data = body if isinstance(body, bytes) else json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", f"{kind}; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(data)
+
+    def handle_safely(self, work):
+        try:
+            work()
+        except Problem as e:
+            self.reply(e.code, {"error": str(e)})
+        except BrokenPipeError:
+            pass
+        except Exception:
+            traceback.print_exc()
+            self.reply(500, {"error": "Something broke on the server. Its log has the details."})
+
+    def do_GET(self):
+        self.handle_safely(self.get)
+
+    do_HEAD = do_GET
+
+    def get(self):
+        url = urlsplit(self.path)
+        if url.path.startswith("/api/"):
+            return self.reply(200, answer(url.path, {k: v[0] for k, v in parse_qs(url.query).items()}))
+        if url.path not in FILES:
+            raise Problem(404, "No such page.")
+        name, kind = FILES[url.path]
+        self.reply(200, (WEB / name).read_bytes(), kind)
+
+    def do_POST(self):
+        self.handle_safely(self.post)
+
+    def post(self):
+        # The custom header stops other websites from triggering this through a visitor's browser.
+        if self.path != "/api/sync" or self.headers.get("X-SCHIT") != "1":
+            raise Problem(404, "No such address.")
+        if sync.STATE["running"]:
+            raise Problem(409, "A sync is already running.")
+        threading.Thread(target=sync.run, kwargs={"force": True}, daemon=True).start()
+        self.reply(202, {"ok": True})
+
+    def log_message(self, *args):
+        pass
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--host", default="127.0.0.1")
+    p.add_argument("--port", type=int, default=8770)
+    p.add_argument("--no-sync", action="store_true", help="serve the data already downloaded")
+    a = p.parse_args()
+    if not a.no_sync:
+        threading.Thread(target=sync.forever, daemon=True).start()
+    print(f"SCHIT is on http://{a.host}:{a.port}", flush=True)
+    ThreadingHTTPServer((a.host, a.port), Handler).serve_forever()
+
+
+if __name__ == "__main__":
+    main()

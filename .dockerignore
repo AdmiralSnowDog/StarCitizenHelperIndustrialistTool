@@ -1,0 +1,7 @@
+# Only what the image needs.
+*
+!service.py
+!sync.py
+!routes.py
+!halo.json
+!web/

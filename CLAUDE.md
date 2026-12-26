@@ -1,0 +1,30 @@
+# SCHIT (Star Citizen Helper: Industrialist Toolkit)
+
+Self-hosted Star Citizen crafting and mining reference. Python standard library only, SQLite, plain-JS front end with no
+build step. Docker is the main way to run it. See README.md.
+
+```bash
+docker compose up -d --build        # http://localhost:8770
+python3 service.py --no-sync        # serve what's already in ./data
+python3 sync.py --force             # re-download into ./data
+python3 -m unittest discover tests  # tests; they never touch the network
+```
+
+- `sync.py`: wiki API to SQLite. Builds a new file and swaps it in, then fills `detail` one blueprint at a time.
+  Raise `SCHEMA` when a table changes.
+- `routes.py`: where a quantum line crosses a band. Checked against CaptSheppard's published ARC-L1 to CRU-L4 figure.
+- `service.py`: JSON API and static files.
+- `halo.json`: hand-kept survey facts, each with its source. Don't add numbers that have no source.
+- `web/theme.js` picks the look; each one is a `:root[data-theme]` block in `web/style.css`. Its logo is the matching `#logo-…` symbol in
+  `web/index.html`. Captain Hober, Origin, RSI, Anvil, both Robotech styles, Akira, Cowboy Bebop, Silent Running, Blade Runner and Battle Beyond the Stars use pictures
+  supplied by the owner (`web/logo-*.png`). The Outland patch
+  is redrawn from the screen, at the owner's request. Drake and light mode use our dragon. Draw originals for the rest unless the owner supplies a logo.
+- `web/app.js` pages, `web/maps.js` maps. API text goes into the page as text only, never as HTML.
+
+The API is volunteer-run: keep `WORKERS` low, and credit it on the page. Non-commercial use only.
+
+Data quirks worth knowing:
+- The Aaron Halo's ore table is on the location named "Stanton" (type Star). The "Mining Base #..." asteroids share the
+  table but are not in the belt.
+- An ore also appears in other ores' rocks as a minor part. `deposit.main` marks the rocks named after it.
+- Scan signatures come from location records; the commodity's own `signature` field is a different number.

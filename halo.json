@@ -1,0 +1,58 @@
+{
+  "note": "Hand-kept survey facts. Everything else comes from the wiki API at sync time.",
+  "aaron_halo": {
+    "surveyed": "January-March 2022, game version 3.16.1",
+    "source": {
+      "label": "CaptSheppard, Cornerstone: Aaron Halo detailed shape and density survey",
+      "url": "https://cstone.space/resources/knowledge-base/65-aaron-halo-detailed-shape-and-density-survey"
+    },
+    "density_note": "Asteroids counted per survey image at the band's densest point, read off the published chart to about 10. This is all asteroids, not only mineable ones.",
+    "bands": [
+      {"band": 1, "inner": 19673000, "outer": 19715000, "peak": 19702000, "above": 615, "below": 635, "count": 60},
+      {"band": 2, "inner": 19815000, "outer": 19914000, "peak": 19857000, "above": 2063, "below": 2078, "count": 790},
+      {"band": 3, "inner": 19914000, "outer": 20071000, "peak": 19995000, "above": 4035, "below": 4058, "count": 1140},
+      {"band": 4, "inner": 20129000, "outer": 20230000, "peak": 20168000, "above": 2897, "below": 2926, "count": 780},
+      {"band": 5, "inner": 20230000, "outer": 20407000, "peak": 20320000, "above": 4990, "below": 5006, "count": 3310, "core": [20293000, 20362000]},
+      {"band": 6, "inner": 20407000, "outer": 20540000, "peak": 20471000, "above": 4991, "below": 5008, "count": 1110},
+      {"band": 7, "inner": 20540000, "outer": 20750000, "peak": 20662000, "above": 4989, "below": 5007, "count": 1210},
+      {"band": 8, "inner": 20793000, "outer": 20968000, "peak": 20881000, "above": 3475, "below": 3498, "count": 870},
+      {"band": 9, "inner": 21046000, "outer": 21132000, "peak": 21082000, "above": 2389, "below": 2411, "count": 820},
+      {"band": 10, "inner": 21159000, "outer": 21299000, "peak": 21207000, "above": 2006, "below": 2010, "count": 1100}
+    ]
+  },
+  "fields": [
+    {
+      "id": "aaron-halo", "name": "Aaron Halo", "system": "stanton", "place": "Aaron Halo",
+      "inner": 19673000, "outer": 21299000, "banded": true, "markers": []
+    },
+    {
+      "id": "glaciem-ring", "name": "Glaciem Ring", "system": "nyx", "place": "Glaciem Ring",
+      "radius": 15000000, "banded": false,
+      "markers": ["Levski", "Transit Point Glaciem Alpha", "Transit Point Glaciem Bravo", "Transit Point Glaciem Charlie"],
+      "steps": [
+        "In Stanton, quantum to the Nyx Gateway and take the jump point.",
+        "You come out at the Stanton Gateway in Nyx, 27 million km from the star.",
+        "Quantum to Levski or one of the three Glaciem transit points. All four sit on the ring."
+      ]
+    },
+    {
+      "id": "keeger-belt", "name": "Keeger Belt", "system": "nyx", "place": "Keeger Belt",
+      "radius": 48000000, "banded": false,
+      "markers": ["People's Service Station Alpha", "People's Service Station Delta", "People's Service Station Lambda", "People's Service Station Theta"],
+      "steps": [
+        "In Stanton, quantum to the Nyx Gateway and take the jump point.",
+        "You come out at the Stanton Gateway in Nyx, 27 million km from the star.",
+        "Quantum outward to a People's Service Station. All four sit on the belt."
+      ]
+    },
+    {
+      "id": "akiro-cluster", "name": "Akiro Cluster", "system": "pyro", "place": "Akiro Cluster",
+      "banded": false, "markers": [], "unplaced": true,
+      "steps": [
+        "In Stanton, quantum to the Pyro Gateway and take the jump point.",
+        "You come out at the Stanton Gateway in Pyro.",
+        "Pick Akiro Cluster on the starmap. The game data marks it as a quantum destination, but the wiki API has no coordinates for it, so it is not on this map."
+      ]
+    }
+  ]
+}
