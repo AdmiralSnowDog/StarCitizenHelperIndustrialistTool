@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import routes
 import sync
+import trade
 
 HERE = Path(__file__).parent
 WEB = HERE / "web"
@@ -245,6 +246,29 @@ def halo_routes(db, q):
     return {"from": {"name": q["from"], "at": at(start)}, "band": band, "routes": found}
 
 
+def trade_routes(q):
+    data = trade.load()
+    if not data:
+        raise Problem(503, "Trade prices haven't downloaded yet. Try again in a minute." + (f" ({trade.STATE['error']})" if trade.STATE["error"] else ""))
+    ship = next((s for s in data["ships"] if str(s["id"]) == q.get("ship")), None)
+    if q.get("ship") and not ship:
+        raise Problem(400, "That ship isn't in the list.")
+    amounts = {k: number({k: re.sub(r"[,\s]", "", q[k])}, k, d) if q.get(k) else d
+               for k, d in (("scu", ship["scu"] if ship else 100), ("budget", None), ("minutes", 30))}
+    if amounts["scu"] < 1 or amounts["minutes"] < 1 or (amounts["budget"] or 0) < 0:
+        raise Problem(400, "Cargo space and minutes must be at least 1, and the budget can't be negative.")
+    speed, spool = (ship["speed"], ship["spool"]) if ship and ship["speed"] else trade.usual_speed(data)
+    if q.get("from") and q["from"] not in data["terminals"]:
+        raise Problem(400, "That starting point isn't in the list.")
+    found = trade.best(data, amounts["scu"], speed, spool, amounts["budget"], q.get("from"), q.get("system"), q.get("legal") == "1",
+                       amounts["minutes"], "run" if q.get("sort") == "run" else "hour")
+    sellers = {p["at"] for p in data["prices"] if p["buy"]}
+    return {"scu": amounts["scu"], "minutes": amounts["minutes"], "speed": speed, "speed_known": bool(ship and ship["speed"]), "priced": data["priced"],
+            "error": trade.STATE["error"], "total": len(found), "items": found[:trade.SHOWN], "ships": [{k: s[k] for k in ("id", "name", "scu")} for s in data["ships"]],
+            "terminals": sorted(({"id": i, "name": t["name"], "system": t["system"]} for i, t in data["terminals"].items() if i in sellers),
+                                key=lambda t: (t["system"], t["name"]))}
+
+
 LISTS = {"status": status, "search": search, "blueprints": blueprints, "missions": missions, "ores": ores, "halo": halo,
          "routes": halo_routes}
 SINGLE = {"blueprint": blueprint, "mission": mission, "ore": ore, "place": place}
@@ -254,6 +278,8 @@ def answer(path, q):
     parts = [unquote(p) for p in path.split("/")[2:]]
     if parts == ["health"]:
         return {"ok": True}
+    if parts == ["trade"]:
+        return trade_routes(q)
     if not sync.DB.exists():
         if parts == ["status"]:
             return {"sync": sync.STATE, "meta": {}, "counts": {}, "types": [], "ingredients": [], "scopes": []}
@@ -319,6 +345,7 @@ class Handler(BaseHTTPRequestHandler):
         if sync.STATE["running"]:
             raise Problem(409, "A sync is already running.")
         threading.Thread(target=sync.run, kwargs={"force": True}, daemon=True).start()
+        threading.Thread(target=trade.run, kwargs={"force": True}, daemon=True).start()
         self.reply(202, {"ok": True})
 
     def log_message(self, *args):
@@ -333,6 +360,7 @@ def main():
     a = p.parse_args()
     if not a.no_sync:
         threading.Thread(target=sync.forever, daemon=True).start()
+        threading.Thread(target=trade.forever, daemon=True).start()
     print(f"SCHIT is on http://{a.host}:{a.port}", flush=True)
     ThreadingHTTPServer((a.host, a.port), Handler).serve_forever()
 

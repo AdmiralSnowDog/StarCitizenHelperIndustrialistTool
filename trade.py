@@ -1,0 +1,165 @@
+"""Trade routes and what they earn, from UEX's player-reported prices.
+
+Kept apart from schit.db because prices change all day while game data changes with a patch. Everything lives in one
+JSON file, held in memory: a few thousand prices is small enough to search on every request.
+"""
+
+import json
+import os
+import re
+import statistics
+import threading
+import time
+import urllib.request
+
+import sync
+
+API = os.environ.get("SCHIT_TRADE_API", "https://api.uexcorp.uk/2.0")
+SCHEMA = 1                     # raise when the shape of the file changes
+PRICES_EVERY = 3600
+PLACES_EVERY = 7 * 24 * 3600   # terminals, distances and ships
+TOO_OLD = 30 * 24 * 3600       # a price nobody has confirmed for this long isn't worth flying for
+SHOWN = 50
+STATE = {"error": None}
+_lock = threading.Lock()
+_data = {}
+
+
+def fetch(path):
+    req = urllib.request.Request(f"{API}/{path}", headers={"Accept": "application/json", "User-Agent": "SCHIT"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        got = json.load(r)
+    if got.get("status") != "ok" or not got.get("data"):
+        raise RuntimeError(f"UEX answered {got.get('status')!r} for {path}")
+    return got["data"]
+
+
+def simple(name):
+    return re.sub(r"[^a-z0-9]", "", (name or "").lower())
+
+
+def ships():
+    """UEX has the cargo sizes, the wiki has the quantum speeds (metres a second, with the stock drive)."""
+    speeds = {}
+    for v in sync.pages("vehicles"):
+        q = v.get("quantum") or {}
+        if q.get("quantum_speed"):
+            speeds[v["uuid"]] = speeds[simple(v["name"])] = (q["quantum_speed"], q.get("quantum_spool_time") or 0)
+    found = []
+    for v in fetch("vehicles"):
+        if v["is_spaceship"] and not v["is_concept"] and (v["scu"] or 0) > 0:
+            words = v["name"].split()  # "Caterpillar Pirate Edition" flies like a Caterpillar
+            shorter = (speeds.get(simple(" ".join(words[:n]))) for n in range(len(words), 0, -1))
+            speed, spool = speeds.get(v["uuid"]) or speeds.get(simple(v["name_full"])) or next(filter(None, shorter), (None, None))
+            found.append({"id": v["id"], "name": v["name"], "scu": v["scu"], "speed": speed, "spool": spool})
+    return sorted(found, key=lambda s: s["name"])
+
+
+def places():
+    terminals = {str(t["id"]): {"name": t["displayname"] or t["name"], "system": t["star_system_name"], "orbit": t["id_orbit"],
+                                "near": t["orbit_name"], "system_id": t["id_star_system"]}
+                 for t in fetch("terminals") if t["type"] == "commodity" and t["is_available_live"]}
+    gaps = {}
+    for system in sorted({t["system_id"] for t in terminals.values()}):
+        for d in fetch(f"orbits_distances/id_star_system/{system}"):
+            gaps[f"{d['id_orbit_origin']}-{d['id_orbit_destination']}"] = float(d["distance"])
+    return {"terminals": terminals, "gaps": gaps, "ships": ships(),
+            "illegal": [c["id"] for c in fetch("commodities") if c["is_illegal"]], "placed": int(time.time())}
+
+
+def prices():
+    return [{"goods": p["id_commodity"], "name": p["commodity_name"], "at": str(p["id_terminal"]), "buy": p["price_buy"], "sell": p["price_sell"],
+             "stock": p["scu_buy"] or (0 if p["status_buy"] == 1 else p["scu_buy_avg"]), "demand": p["scu_sell"] or p["scu_sell_avg"],
+             "full": p["status_sell"] == 7, "seen": p["date_modified"]} for p in fetch("commodities_prices_all")]
+
+
+def load():
+    global _data
+    if not _data and (sync.DATA / "trade.json").exists():
+        try:
+            _data = json.loads((sync.DATA / "trade.json").read_text())
+        except ValueError:  # cut off half way through a write: download it again
+            pass
+        if _data.get("schema") != SCHEMA:
+            _data = {}
+    return _data
+
+
+def run(force=False):
+    global _data
+    with _lock:
+        try:
+            have, now = load(), time.time()
+            fresh = have if have and not force and now - have["placed"] < PLACES_EVERY else places()
+            if force or fresh is not have or now - have["priced"] >= PRICES_EVERY:
+                sync.DATA.mkdir(parents=True, exist_ok=True)
+                new = {**fresh, "prices": prices(), "priced": int(time.time()), "schema": SCHEMA}
+                part = sync.DATA / "trade.new"
+                part.write_text(json.dumps(new))
+                os.replace(part, sync.DATA / "trade.json")
+                _data = new
+            STATE["error"] = None
+        except Exception as e:  # keep the prices we have
+            STATE["error"] = f"{type(e).__name__}: {e}"
+            print("Trade prices failed:", STATE["error"], flush=True)
+
+
+def forever():
+    while True:
+        run()
+        time.sleep(PRICES_EVERY if not STATE["error"] else 900)
+
+
+def distance(data, a, b):
+    """Gm between two terminals: 0 around the same body, None when UEX has no figure."""
+    a, b = data["terminals"][a]["orbit"], data["terminals"][b]["orbit"]
+    return 0 if a == b else data["gaps"].get(f"{a}-{b}", data["gaps"].get(f"{b}-{a}"))
+
+
+def best(data, scu, speed, spool, budget=None, start=None, system=None, legal=False, minutes=30, sort="hour", now=None):
+    """The best buyer for each cargo at each terminal. An hour is as many there-and-back trips as fit, returning empty."""
+    now, illegal = now or time.time(), set(data["illegal"])
+    live = [p for p in data["prices"] if p["at"] in data["terminals"] and now - p["seen"] < TOO_OLD and not (legal and p["goods"] in illegal)
+            and (not system or data["terminals"][p["at"]]["system"] == system)]
+    buyers = {}
+    for p in live:
+        if p["sell"] and not p["full"]:
+            buyers.setdefault(p["goods"], []).append(p)
+    found = {}
+    for a in live:
+        if not a["buy"] or not a["stock"] or (start and a["at"] != start):
+            continue
+        for b in buyers.get(a["goods"], ()):
+            if b["at"] == a["at"] or b["sell"] <= a["buy"]:
+                continue
+            limits = {"ship": scu, "stock": a["stock"]}
+            if b["demand"]:
+                limits["demand"] = b["demand"]
+            if budget is not None:
+                limits["budget"] = int(budget // a["buy"])
+            limit = min(limits, key=limits.get)
+            units = int(limits[limit])
+            if units < 1:
+                continue
+            gap, profit = distance(data, a["at"], b["at"]), units * (b["sell"] - a["buy"])
+            trip = None if gap is None else minutes + 2 * ((gap * 1e9 / speed + spool) / 60 if gap else 0)
+            row = {"goods": a["name"], "illegal": a["goods"] in illegal, "from": {**place(data, a["at"]), "price": a["buy"]},
+                   "to": {**place(data, b["at"]), "price": b["sell"]}, "scu": units, "limit": limit, "demand_known": bool(b["demand"]),
+                   "cost": units * a["buy"], "profit": profit, "distance": gap, "minutes": trip,
+                   "hour": None if trip is None else round(profit * 60 / trip), "seen": min(a["seen"], b["seen"])}
+            rank = (row["hour"] or 0, profit) if sort == "hour" else (profit, row["hour"] or 0)
+            key = a["goods"], a["at"]
+            if key not in found or rank > found[key][0]:
+                found[key] = rank, row
+    return [row for _, row in sorted(found.values(), key=lambda f: f[0], reverse=True)]
+
+
+def place(data, uid):
+    t = data["terminals"][uid]
+    return {"name": t["name"], "near": t["near"], "system": t["system"]}
+
+
+def usual_speed(data):
+    """For a ship the wiki has no drive for, or none picked."""
+    known = [s for s in data["ships"] if s["speed"]]
+    return (statistics.median(s["speed"] for s in known), statistics.median(s["spool"] for s in known)) if known else (3e8, 5)

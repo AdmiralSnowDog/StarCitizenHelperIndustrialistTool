@@ -1,7 +1,7 @@
 # SCHIT
 
 Star Citizen Helper: Industrialist Toolkit. A self-hosted site for finding what to craft, which missions award the
-blueprint, and where to mine the ingredients. It includes a quantum exit planner for the Aaron Halo's density bands.
+blueprint, where to mine the ingredients, and what to haul for profit. It includes a quantum exit planner for the Aaron Halo's density bands.
 
 ## Install
 
@@ -27,6 +27,7 @@ Without Docker: `python3 service.py` (Python 3.9 or newer, nothing to install).
 - **Blueprints**: ingredients, craft time, best mining places for each ingredient, missions that award it, and drop chances.
 - **Missions**: who gives them, rank needed, and every blueprint they can award.
 - **Ores**: where each one is, its share of rocks there, and its scan signature.
+- **Trade**: the most profitable cargo runs for your ship, cargo space and budget, per run and per hour.
 - **Halo maps**: Aaron Halo (Stanton), Glaciem Ring and Keeger Belt (Nyx), and Akiro Cluster (Pyro).
 - **Looks**: a light mode, and nineteen dark styles: Captain Hober (what new visitors get), Origin, RSI, Anvil, Drake, LCARS, Star Wars, Aliens, Outland, 2001 / 2010, Silent Running, The Matrix, Akira, Robotech, Robotech Genesis, Cowboy Bebop, Blade Runner, Terminator and Battle Beyond the Stars. "Set as default" makes the page always open in that look; without one it opens in the last look used. Both are remembered per browser.
 
@@ -34,13 +35,18 @@ Without Docker: `python3 service.py` (Python 3.9 or newer, nothing to install).
 
 - [Star Citizen Wiki API](https://api.star-citizen.wiki): blueprints, missions, ores and map coordinates. SCHIT checks for a
   new game version once a day and downloads everything again when there is one, or weekly. "Update now" in the footer forces it.
+- [UEX](https://uexcorp.space): trade prices, stock, distances and cargo sizes, reported by players. Prices refresh hourly.
 - [CaptSheppard's survey](https://cstone.space/resources/knowledge-base/65-aaron-halo-detailed-shape-and-density-survey)
   at Cornerstone (game version 3.16.1, 2022): the ten Aaron Halo bands, in `halo.json`. If the belt changes, edit that file.
 
 ## Known limits
 
 - Many blueprints have no mission in the game data. SCHIT says "None known" instead of guessing.
+- Trade earnings are estimates. Most buyers have no reported demand, per-hour figures assume the seller restocks between trips,
+  and nothing checks whether your ship can land there or which container sizes it takes.
 - There is no published density survey for the Nyx rings, so they have no bands.
 - The API has no coordinates for Akiro Cluster, so it isn't drawn.
 
-An unofficial fan tool, not affiliated with Cloud Imperium. The data's terms allow non-commercial use only, with credit.
+This is an unofficial Star Citizen fan site, not affiliated with the Cloud Imperium group of companies. All content on this site
+not authored by its host or users are property of their respective owners. The official site is https://robertsspaceindustries.com.
+Non-commercial use only.

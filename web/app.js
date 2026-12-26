@@ -74,6 +74,7 @@ async function home(args) {
       h("div", { class: "results" },
         card("Blueprints", c.blueprint && `${num(c.blueprint)} recipes`, [["#/blueprints?source=mission", "Awarded by missions"], ["#/blueprints?source=default", "Unlocked from the start"], ["#/blueprints?type=Weapon+Mining", "Mining lasers"]]),
         card("Ores", c.ore && `${num(c.ore)} minable materials`, [["#/ores", "All ores and scan signatures"], ["#/place/Aaron%20Halo", "What the Aaron Halo holds"]]),
+        card("Trade", "Routes and earnings", [["#/trade", "Best profit per hour"], ["#/trade?sort=run", "Best profit per run"], ["#/trade?legal=1", "Legal goods only"]]),
         card("Halo maps", "Density bands and quantum exits", [["#/maps/aaron-halo", "Aaron Halo, Stanton"], ["#/maps/glaciem-ring", "Glaciem Ring, Nyx"], ["#/maps/keeger-belt", "Keeger Belt, Nyx"]])));
   }
   const { groups } = await api("search", { q });
@@ -235,9 +236,40 @@ async function place(name) {
       table([["Ore", (d) => link("ore", d.ore, d.name)], ["Rock", (d) => d.rock], ["Ore in the rock", content, 1]], trace)));
 }
 
+
+function ago(seconds) {
+  const hours = (Date.now() / 1000 - seconds) / 3600;
+  return hours < 1 ? "Under an hour" : hours < 48 ? plural(Math.round(hours), "hour") : plural(Math.round(hours / 24), "day");
+}
+
+async function trade(args) {
+  const t = await api("trade", args);
+  const stop = (s) => h("span", {}, s.name, h("span", { class: "soft small under" }, `${num(s.price)} each, ${s.near === s.name ? s.system : `${s.near}, ${s.system}`}`));
+  const why = { ship: "Ship is full", stock: "All they stock", demand: "All they'll take", budget: "All you can afford" };
+  return h("div", {}, h("h1", {}, "Trade routes and earnings"),
+    filters("trade", args, [
+      ["ship", "Ship", [["", "Any ship"], ...t.ships.map((s) => [String(s.id), `${s.name} (${num(s.scu)} SCU)`])]], ["scu", "Cargo space, SCU"], ["budget", "Budget, aUEC"],
+      ["from", "Start at", [["", "Anywhere"], ...t.terminals.map((s) => [s.id, `${s.system}: ${s.name}`])]], ["system", "Stay in", any(["Stanton", "Pyro", "Nyx"])],
+      ["minutes", "Minutes landing and loading"], ["sort", "Best by", [["", "Profit per hour"], ["run", "Profit per run"]]], ["legal", "Legal goods only", "check"]]),
+    h("p", { class: "soft" }, `For ${num(t.scu)} SCU, with ${num(t.minutes)} minutes of landing and loading per trip`,
+      t.speed_known ? ". " : " and a typical quantum drive. ", t.total > t.items.length ? `The best ${t.items.length} of ${plural(t.total, "route")}.` : `${plural(t.total, "route")}.`),
+    t.error && h("p", { class: "warn" }, `The last price update failed, so these are from ${new Date(t.priced * 1000).toLocaleString()}.`),
+    t.items.length > 0 ? table([
+      ["Cargo", (r) => (r.illegal ? h("span", {}, r.goods, h("span", { class: "warn small under" }, "Illegal")) : r.goods)], ["Buy at", (r) => stop(r.from)], ["Sell at", (r) => stop(r.to)],
+      ["Load", (r) => h("span", {}, `${num(r.scu)} SCU`, h("span", { class: "soft small under" }, why[r.limit])), 1], ["Cost", (r) => num(r.cost), 1],
+      ["Profit per run", (r) => h("strong", {}, num(r.profit)), 1], ["Profit per hour", (r) => (r.hour == null ? "Unknown" : num(r.hour)), 1],
+      ["Distance", (r) => (r.distance == null ? "Unknown" : r.distance ? `${num(r.distance)} Gm` : "Same area"), 1],
+      ["Buyer's demand", (r) => (r.demand_known ? "Reported" : "Not reported")], ["Price seen", (r) => `${ago(r.seen)} ago`],
+    ], t.items) : h("p", {}, "No profitable route fits. Try a bigger budget, or fewer limits."),
+    h("details", {}, h("summary", {}, "How this is worked out"),
+      h("p", {}, "Prices and stock are reported by players, so check the terminal before you spend everything. Prices nobody has confirmed for 30 days are left out."),
+      h("p", {}, "Profit per hour counts flying back empty for another load, and assumes the seller has restocked by then. Quantum time uses the ship's standard drive. It leaves out fuel, jump tunnels, refuelling and trouble."),
+      h("p", {}, "It doesn't check whether your ship can land there or which container sizes it takes.")));
+}
+
 /* ---- routing ---- */
 
-const PAGES = { "": home, search: home, blueprints, blueprint, missions, mission, ores, ore, place, maps: showMaps };
+const PAGES = { "": home, search: home, blueprints, blueprint, missions, mission, ores, ore, place, trade, maps: showMaps };
 
 function where() {
   const [path, query] = location.hash.replace(/^#\/?/, "").split("?");
@@ -295,9 +327,12 @@ async function status() {
     h("p", {}, meta.version ? `Game version ${meta.version}, downloaded ${new Date(meta.synced * 1000).toLocaleDateString()}. ` : "",
       h("button", { disabled: sync.running, onclick: async (e) => { e.target.disabled = true; await fetch("/api/sync", { method: "POST", headers: { "X-SCHIT": "1" } }); setTimeout(status, 500); } }, "Update now")),
     h("p", {}, `SCHIT is the ${NAME}.`),
-    h("p", {}, "Data from the ", outside("https://api.star-citizen.wiki", "Star Citizen Wiki API"), ". Belt survey by CaptSheppard at ",
+    h("p", {}, "Data from the ", outside("https://api.star-citizen.wiki", "Star Citizen Wiki API"), ". Trade prices from ", outside("https://uexcorp.space", "UEX"), ". Belt survey by CaptSheppard at ",
       outside("https://cstone.space/resources/knowledge-base/65-aaron-halo-detailed-shape-and-density-survey", "Cornerstone"),
-      ". An unofficial fan tool, not affiliated with Cloud Imperium, which owns the ship makers’ logos. Non-commercial use only."));
+      "."),
+    // The wording RSI's fan site rules ask for, with the link they require. Keep it as easy to see as the rest.
+    h("p", {}, "This is an unofficial Star Citizen fan site, not affiliated with the Cloud Imperium group of companies. All content on this site not authored by its host or users are property of their respective owners. The official site is ",
+      outside("https://robertsspaceindustries.com", "robertsspaceindustries.com"), "."));
   if (before !== meta.synced) show();
   setTimeout(status, sync.running ? 2500 : 60000);
 }

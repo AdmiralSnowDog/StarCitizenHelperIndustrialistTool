@@ -13,6 +13,8 @@ python3 -m unittest discover tests  # tests; they never touch the network
 - `sync.py`: wiki API to SQLite. Builds a new file and swaps it in, then fills `detail` one blueprint at a time.
   Raise `SCHEMA` when a table changes.
 - `routes.py`: where a quantum line crosses a band. Checked against CaptSheppard's published ARC-L1 to CRU-L4 figure.
+- `trade.py`: UEX prices to `data/trade.json`, held in memory, and the route calculator. Separate from `sync.py` because prices
+  change hourly. Only about a third of buyers report demand, so an unknown one is shown as unknown, never guessed.
 - `service.py`: JSON API and static files.
 - `halo.json`: hand-kept survey facts, each with its source. Don't add numbers that have no source.
 - `web/theme.js` picks the look; each one is a `:root[data-theme]` block in `web/style.css`. Its logo is the matching `#logo-…` symbol in
@@ -20,6 +22,11 @@ python3 -m unittest discover tests  # tests; they never touch the network
   supplied by the owner (`web/logo-*.png`). The Outland patch
   is redrawn from the screen, at the owner's request. Drake and light mode use our dragon. Draw originals for the rest unless the owner supplies a logo.
 - `web/app.js` pages, `web/maps.js` maps. API text goes into the page as text only, never as HTML.
+
+RSI's [fan rules](https://support.robertsspaceindustries.com/hc/en-us/articles/360006895793-Star-Citizen-Fankit-and-Fandom-FAQ) require the
+fan site notice and official link in the footer, and list donations among prohibited commercial uses.
+
+A new Python file has to be added to both `Dockerfile` and `.dockerignore`.
 
 The API is volunteer-run: keep `WORKERS` low, and credit it on the page. Non-commercial use only.
 

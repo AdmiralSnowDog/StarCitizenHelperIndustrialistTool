@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 import routes
 import service
 import sync
+import trade
 
 V = "9.9.9-LIVE.1"
 ARC_L1 = (16729220.0, -19942048.2, 2239.8)  # ARC-L1 Wide Forest Station
@@ -110,6 +111,90 @@ class Routes(unittest.TestCase):
             self.assertLessEqual(a["outer"], b["inner"])
         for b in service.BANDS.values():
             self.assertTrue(b["inner"] < b["peak"] < b["outer"])
+
+
+NOW = 1_800_000_000
+
+
+def price(goods, at, buy=0, sell=0, stock=0, demand=0, full=False, seen=NOW):
+    return {"goods": goods, "name": f"Goods {goods}", "at": at, "buy": buy, "sell": sell, "stock": stock, "demand": demand, "full": full, "seen": seen}
+
+
+def market(*prices):
+    stop = lambda name, orbit, system="Stanton": {"name": name, "near": name, "system": system, "orbit": orbit}
+    return {"terminals": {"a": stop("A", 1), "b": stop("B", 2), "c": stop("C", 3, "Pyro"), "d": stop("D", 1)}, "gaps": {"1-2": 60.0},
+            "ships": [{"id": 7, "name": "Hauler", "scu": 100, "speed": 200e6, "spool": 0}, {"id": 8, "name": "Odd", "scu": 5, "speed": None, "spool": None}],
+            "illegal": [9], "prices": list(prices), "priced": NOW, "placed": NOW, "schema": trade.SCHEMA}
+
+
+class Trade(unittest.TestCase):
+    def best(self, *prices, scu=100, **kw):
+        return trade.best(market(*prices), scu, 200e6, 0, now=NOW, **kw)
+
+    def test_profit_and_hour(self):
+        r = self.best(price(1, "a", buy=10, stock=500), price(1, "b", sell=15), minutes=20)[0]
+        self.assertEqual((r["scu"], r["cost"], r["profit"], r["limit"]), (100, 1000, 500, "ship"))
+        # 60 Gm at 200 Mm/s is 5 minutes each way, plus 20 on the ground: two trips an hour.
+        self.assertEqual((r["minutes"], r["hour"], r["demand_known"]), (30, 1000, False))
+
+    def test_the_smallest_limit_wins(self):
+        load = lambda stock=500, demand=0, **kw: [(r["scu"], r["limit"]) for r in self.best(price(1, "a", buy=10, stock=stock), price(1, "b", sell=15, demand=demand), **kw)]
+        self.assertEqual(load(stock=30), [(30, "stock")])
+        self.assertEqual(load(demand=20), [(20, "demand")])
+        self.assertEqual(load(budget=99), [(9, "budget")])
+        self.assertEqual(load(budget=9), [])
+
+    def test_bad_routes_are_left_out(self):
+        good = price(1, "a", buy=10, stock=50)
+        for seller, buyer in ((good, price(1, "b", sell=10)), (good, price(1, "b", sell=15, full=True)), (good, price(2, "b", sell=15)), (good, price(1, "gone", sell=15)),
+                              (good, price(1, "b", sell=15, seen=NOW - trade.TOO_OLD - 1)), (price(1, "a", buy=10), price(1, "b", sell=15))):
+            self.assertEqual(self.best(seller, buyer), [])
+
+    def test_filters(self):
+        goods = price(1, "a", buy=10, stock=50), price(1, "b", sell=15), price(1, "c", sell=99), price(9, "b", buy=1, stock=50), price(9, "a", sell=50)
+        self.assertEqual(len(self.best(*goods)), 2)
+        self.assertEqual([r["goods"] for r in self.best(*goods, legal=True)], ["Goods 1"])
+        self.assertEqual([r["from"]["name"] for r in self.best(*goods, start="b")], ["B"])
+        self.assertEqual({r["to"]["system"] for r in self.best(*goods, system="Stanton")}, {"Stanton"})
+
+    def test_unknown_distance_has_no_hourly_figure(self):
+        goods = price(1, "a", buy=10, stock=50), price(1, "b", sell=15), price(1, "c", sell=99)
+        self.assertEqual([(r["to"]["name"], r["hour"] is None) for r in self.best(*goods)], [("B", False)])
+        self.assertEqual([(r["to"]["name"], r["hour"]) for r in self.best(*goods, sort="run")], [("C", None)])
+
+    def test_the_page_address(self):
+        ask = lambda **q: service.answer("/api/trade", q)
+        with mock.patch.object(trade, "_data", market(price(1, "a", buy=10, stock=500, seen=2e9), price(1, "b", sell=15, seen=2e9))):
+            self.assertEqual((ask()["scu"], ask()["speed_known"], ask()["total"]), (100, False, 1))
+            self.assertEqual((ask(ship="8")["scu"], ask(ship="8", scu="40")["scu"], ask(ship="7")["speed_known"]), (5, 40, True))
+            self.assertEqual(ask(budget="1,00 0")["items"][0]["cost"], 100 * 10)
+            for bad in ({"ship": "99"}, {"scu": "x"}, {"scu": "0"}, {"minutes": "0"}, {"budget": "-5"}, {"from": "nowhere"}):
+                with self.assertRaises(service.Problem, msg=bad):
+                    ask(**bad)
+
+    def test_download(self):
+        t = lambda i, live=1: {"id": i, "type": "commodity", "is_available_live": live, "displayname": f"T{i}", "name": "", "star_system_name": "Stanton", "id_star_system": 68, "id_orbit": i, "orbit_name": "O"}
+        ship = lambda name, **kw: {"id": 1, "uuid": "none", "name": name, "name_full": f"Drake {name}", "scu": 46, "is_spaceship": 1, "is_concept": 0, **kw}
+        raw = {"id_commodity": 1, "commodity_name": "Iron", "price_buy": 5, "price_sell": 0, "scu_buy": 0, "scu_buy_avg": 7, "scu_sell": 0, "scu_sell_avg": 0, "status_sell": 0, "date_modified": NOW}
+        answers = {"terminals": [t(1), t(2, 0)], "orbits_distances/id_star_system/68": [{"id_orbit_origin": 1, "id_orbit_destination": 2, "distance": "42"}],
+                   "vehicles": [ship("Cutlass Black Pirate Edition"), ship("Dream", is_concept=1)], "commodities": [{"id": 4, "is_illegal": 1}, {"id": 1, "is_illegal": 0}],
+                   "commodities_prices_all": [{**raw, "id_terminal": 1, "status_buy": 1}, {**raw, "id_terminal": 2, "status_buy": 4}]}
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(sync, "DATA", Path(d)), mock.patch.object(trade, "_data", {}), \
+                mock.patch.object(sync, "pages", return_value=[{"uuid": "x", "name": "Cutlass Black", "quantum": {"quantum_speed": 3e8, "quantum_spool_time": 5}}]), \
+                mock.patch.object(trade, "fetch", side_effect=lambda p: answers[p]) as fetch:
+            trade.run()
+            got = trade.load()
+            self.assertEqual((list(got["terminals"]), got["gaps"], got["illegal"], [s["speed"] for s in got["ships"]]), (["1"], {"1-2": 42.0}, [4], [3e8]))
+            self.assertEqual([p["stock"] for p in got["prices"]], [0, 7], "sold out means none, otherwise fall back to the average")
+            calls = fetch.call_count
+            trade.run()
+            self.assertEqual(fetch.call_count, calls, "fresh prices aren't downloaded again")
+            fetch.side_effect = OSError("down")
+            with mock.patch("builtins.print"):
+                trade.run(force=True)
+            self.assertIn("down", trade.STATE["error"])
+            self.assertEqual(trade.load(), got, "a failed update keeps the prices")
+        trade.STATE["error"] = None
 
 
 class Text(unittest.TestCase):

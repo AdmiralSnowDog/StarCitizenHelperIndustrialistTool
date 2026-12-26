@@ -3,5 +3,6 @@
 !service.py
 !sync.py
 !routes.py
+!trade.py
 !halo.json
 !web/
