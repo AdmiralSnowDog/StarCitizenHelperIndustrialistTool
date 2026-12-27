@@ -4,8 +4,11 @@ services:
     image: schit
     container_name: schit
     ports:
-      # This computer only. To let others on your network use it, change this to "8770:8770".
-      - "127.0.0.1:8770:8770"
+      - "127.0.0.1:8770:8770"   # this computer only
+      # Tablets and phones. Off until a file named .env next to this one says SCHIT_TABLET=0.0.0.0
+      - "${SCHIT_TABLET:-127.0.0.1}:8771:8771"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # how it reaches the game on this computer
     volumes:
       - data:/data   # the downloaded game data; survives rebuilds
     restart: unless-stopped

@@ -1,3 +1,4 @@
+import { showLive } from "/live.js";
 import { showMaps } from "/maps.js";
 
 const main = document.getElementById("main");
@@ -27,13 +28,13 @@ export async function api(path, params) {
 
 export const num = (n) => Number(n).toLocaleString("en-US");
 const pct = (n) => (n == null ? "Unknown" : `${+Number(n).toFixed(1)}%`);
-const link = (kind, id, text) => h("a", { href: `#/${kind}/${encodeURIComponent(id)}` }, text);
+export const link = (kind, id, text) => h("a", { href: `#/${kind}/${encodeURIComponent(id)}` }, text);
 const outside = (url, text) => (String(url).startsWith("https://") ? h("a", { href: url, rel: "noreferrer", target: "_blank" }, text) : null);
 const fact = (name, value) => (value == null || value === "" ? null : h("div", {}, h("dt", {}, name), h("dd", {}, value)));
 const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
-const plural = (n, word) => `${num(n)} ${word}${n === 1 ? "" : "s"}`;
+export const plural = (n, word) => `${num(n)} ${word}${n === 1 ? "" : "s"}`;
 
-function time(seconds) {
+export function time(seconds) {
   if (seconds == null) return "Unknown";
   const hours = Math.floor(seconds / 3600), minutes = Math.floor((seconds % 3600) / 60), rest = seconds % 60;
   return [hours && `${hours} h`, minutes && `${minutes} min`, rest && `${rest} s`].filter(Boolean).join(" ") || "Instant";
@@ -77,6 +78,7 @@ async function home(args) {
         card("Trade", "Routes and earnings", [["#/trade", "Best profit per hour"], ["#/trade?sort=run", "Best profit per run"], ["#/trade?legal=1", "Legal goods only"]]),
         card("Refinery", "Yield, time and profit by station", [["#/refine", "Quantainium"], ["#/refine?ore=Gold", "Gold"], ["#/refine?ore=Taranite", "Taranite"]]),
         card("Locations", "What each place has", [["#/locations?service=refinery", "Refineries"], ["#/locations?service=ground_buy", "Ground vehicles for sale"], ["#/locations?service=trade", "Trade terminals"]]),
+        card("Live", "Your own game, as you play", [["#/live", "Where you are, and what's near"]]),
         card("Halo maps", "Density bands and quantum exits", [["#/maps/aaron-halo", "Aaron Halo, Stanton"], ["#/maps/glaciem-ring", "Glaciem Ring, Nyx"], ["#/maps/keeger-belt", "Keeger Belt, Nyx"]])));
   }
   const { groups } = await api("search", { q });
@@ -375,7 +377,7 @@ async function location_(id) {
 
 /* ---- routing ---- */
 
-const PAGES = { "": home, search: home, blueprints, blueprint, missions, mission, ores, ore, place, trade, refine, locations, location: location_, maps: showMaps };
+const PAGES = { "": home, search: home, blueprints, blueprint, missions, mission, ores, ore, place, trade, refine, locations, location: location_, live: showLive, maps: showMaps };
 
 function where() {
   const [path, query] = location.hash.replace(/^#\/?/, "").split("?");

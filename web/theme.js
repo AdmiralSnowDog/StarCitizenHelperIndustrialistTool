@@ -21,11 +21,14 @@
     if (pick) pick.value = style;
     const keep = document.getElementById("keep"), isKept = kept === root.dataset.theme;
     if (keep) { keep.disabled = isKept; keep.textContent = isKept ? "Your default" : "Set as default"; }
-    document.querySelectorAll(".logo use").forEach((u) => u.setAttribute("href", `#logo-${root.dataset.theme}`));
+    // The Live page uses the game's telemetry, and CIG's terms for that license no game logos: show our dragon there.
+    const ours = location.hash.startsWith("#/live") && ["origin", "rsi", "anvil"].includes(root.dataset.theme);
+    document.querySelectorAll(".logo use").forEach((u) => u.setAttribute("href", `#logo-${ours ? "light" : root.dataset.theme}`));
   }
 
   apply();
   system.addEventListener("change", apply);
+  addEventListener("hashchange", apply);
   document.addEventListener("DOMContentLoaded", () => {
     apply();
     document.querySelectorAll("[data-mode]").forEach((b) => b.addEventListener("click", () => { mode = b.dataset.mode; save("mode", mode); apply(); }));

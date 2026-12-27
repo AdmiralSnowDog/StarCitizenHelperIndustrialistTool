@@ -1,8 +1,10 @@
 import json
 import re
+import struct
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -12,6 +14,8 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 import guide
+import live
+import nearby
 import refine
 import routes
 import service
@@ -159,7 +163,7 @@ class Trade(unittest.TestCase):
         goods = price(1, "a", buy=10, stock=50), price(1, "b", sell=15), price(1, "c", sell=99), price(9, "b", buy=1, stock=50), price(9, "a", sell=50)
         self.assertEqual(len(self.best(*goods)), 2)
         self.assertEqual([r["goods"] for r in self.best(*goods, legal=True)], ["Goods 1"])
-        self.assertEqual([r["from"]["name"] for r in self.best(*goods, start="b")], ["B"])
+        self.assertEqual([r["from"]["name"] for r in self.best(*goods, start={"b"})], ["B"])
         self.assertEqual({r["to"]["system"] for r in self.best(*goods, system="Stanton")}, {"Stanton"})
 
     def test_unknown_distance_has_no_hourly_figure(self):
@@ -269,7 +273,7 @@ class Guide(unittest.TestCase):
     def setUp(self):
         boxes = {b: 0 for pair in guide.TICKED.values() for b in pair if b}
         place = lambda i, name, **kw: {**boxes, "id": i, "name": name, "star_system_name": "Nyx", "orbit_name": "Delamar", "pad_types": "S,M", "is_available_live": 1,
-                                       "is_visible": 1, "is_armistice": 1, "is_jump_point": 0, "date_modified": NOW, **kw}
+                                       "is_visible": 1, "is_armistice": 1, "is_jump_point": 0, "id_orbit": 7, "date_modified": NOW, **kw}
         stop = lambda i, kind, name, **kw: {**boxes, "id": i, "type": kind, "name": name, "is_available_live": 1, "is_player_owned": 0, "date_modified": NOW, **kw}
         lists = {"space_stations": [place(1, "Theta", has_refinery=1, has_repair=1), place(2, "Gone", is_available_live=0)], "cities": [place(1, "Levski")], "outposts": [],
                  "poi": [place(1, "Cave"), place(2, "Diner", has_food=1)],
@@ -304,6 +308,198 @@ class Guide(unittest.TestCase):
             for path, q in (("/api/location/c9", {}), ("/api/locations", {"service": "magic"}), ("/api/locations", {"area": "magic"})):
                 with self.assertRaises(service.Problem):
                     service.answer(path, q)
+
+
+def pb(*fields):
+    """A Protocol Buffers message from (field number, value): str, bytes (a message), float, int or bool."""
+    def varint(n):
+        n &= (1 << 64) - 1
+        out = b""
+        while n > 127:
+            out, n = out + bytes([n & 127 | 128]), n >> 7
+        return out + bytes([n])
+    out = b""
+    for number, value in fields:
+        if isinstance(value, float):
+            out += varint(number << 3 | 5) + struct.pack("<f", value)
+        elif isinstance(value, int):
+            out += varint(number << 3) + varint(int(value))
+        else:
+            value = value.encode() if isinstance(value, str) else value
+            out += varint(number << 3 | 2) + varint(len(value)) + value
+    return out
+
+
+def frame(sequence=1, path=("Stanton", "Hurston", "Everus Harbor"), balance=5000, contract=None, ship="RSI Hauler", state=3):
+    where = pb(*[(1, pb((1, "x"), (2, p))) for p in path], (3, True))
+    actor = pb((1, pb((1, pb((1, 50.0), (2, 100.0))))), (2, pb((1, 3), (4, balance), (6, where), *([(7, contract)] if contract else []))))
+    vehicle = pb((2, pb((1, ship or ""), (4, 1), (8, pb((3, pb((1, 120.0), (2, 0.5))))), (10, pb((1, 0.25))), (99, "new in a later version"))))
+    return pb((1, pb((1, sequence))), (9, pb((1, state))), (6, actor), *([(3, vehicle)] if ship else []))
+
+
+class Live(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        for patch in (mock.patch.object(sync, "DATA", Path(folder.name)), mock.patch.object(live, "GAME", live.Game()), mock.patch.dict(live._code, clear=True)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.game = live.GAME
+
+    def test_reading_a_frame(self):
+        self.game.hear(frame())
+        now = self.game.snapshot()["now"]
+        self.assertEqual((now["playing"], now["where"], now["balance"], now["armistice"], now["seated"]), (True, ["Stanton", "Hurston", "Everus Harbor"], 5000, True, True))
+        self.assertEqual((now["body"], now["ship"]["shields"], now["ship"]["hydrogen"], now["ship"]["quantum"], now["ship"]["health"]), ({"health": 0.5}, 0.25, 0.5, None, None))
+        self.game.hear(frame(2, ship=None, balance=-3))
+        self.assertEqual((self.game.snapshot()["now"]["ship"], self.game.snapshot()["now"]["balance"], self.game.snapshot()["flown"]), (None, -3, "RSI Hauler"))
+        with self.assertRaises(ValueError):
+            live.read(frame()[:-3], live.FRAME)
+
+    def test_a_contract_is_sent_once_for_each_revision(self):
+        title = lambda: (self.game.snapshot()["now"]["contract"] or {}).get("title")
+        self.game.hear(frame(1, contract=pb((1, 7), (2, pb((2, "Wanted: Bob"))))))
+        self.game.hear(frame(2, contract=pb((1, 7))))
+        self.assertEqual(title(), "Wanted: Bob")
+        self.game.hear(frame(3, contract=pb((1, 8))))
+        self.assertIsNone(title())
+        self.game.hear(frame(4))
+        self.assertIsNone(title())
+
+    def test_a_frozen_stream_is_not_shown_as_live(self):
+        with mock.patch.object(live.time, "monotonic", side_effect=[100, 104, 111]):
+            self.game.hear(frame(5))
+            self.assertEqual(self.game.snapshot()["status"], "connected")
+            self.game.hear(frame(5))
+            self.assertEqual((self.game.snapshot()["status"], self.game.now is None), ("waiting", False))
+
+    @unittest.skipUnless(live.grpc, "needs grpcio")
+    def test_against_a_stand_in_game(self):
+        from concurrent import futures
+        grpc, seen, stop = live.grpc, [], threading.Event()
+
+        def stream(request, context):
+            seen.append(dict(context.invocation_metadata()).get("authorization"))
+            if seen[-1] != "Bearer open sesame":
+                context.abort(grpc.StatusCode.UNAUTHENTICATED, "no")
+            for n in range(1, 200):
+                if stop.wait(0.02):
+                    return
+                yield frame(n)
+
+        class Service(grpc.GenericRpcHandler):
+            def service(self, details):
+                return grpc.unary_stream_rpc_method_handler(stream) if details.method == live.METHOD else None
+
+        server = grpc.server(futures.ThreadPoolExecutor(4), handlers=[Service()])
+        port = server.add_insecure_port("127.0.0.1:0")
+        server.start()
+        self.addCleanup(server.stop, 0)
+        self.addCleanup(stop.set)
+        self.assertEqual(self.game.connect(f"127.0.0.1:{port}", "wrong")[0], "refused")
+        worker = threading.Thread(target=self.game.connect, args=(f"127.0.0.1:{port}", "open sesame"))
+        worker.start()
+        deadline = time.monotonic() + 5
+        while self.game.snapshot()["status"] != "connected" and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertEqual(self.game.snapshot()["now"]["balance"], 5000)
+        self.game.call.cancel()
+        worker.join(5)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(self.game.connect("127.0.0.1:1", "x"), ("waiting", None))
+
+    def ask(self, port, path, sent=None, **headers):
+        body = None if sent is None else json.dumps(sent).encode()
+        request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", body, {"X-SCHIT": "1", **headers})
+        try:
+            with urllib.request.urlopen(request, timeout=5) as r:
+                return r.status, json.load(r), r.headers.get("Set-Cookie")
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code, json.load(e), None
+
+    def test_who_may_see_it(self):
+        ports = []
+        for kind in (service.Handler, service.Tablet):
+            server = service.ThreadingHTTPServer(("127.0.0.1", 0), kind)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            self.addCleanup(server.server_close)
+            self.addCleanup(server.shutdown)
+            ports.append(server.server_port)
+        here, tablet = ports
+        self.assertEqual(self.ask(here, "/api/live")[0], 200)
+        self.assertEqual(self.ask(here, "/api/live", Host="evil.example")[0], 403, "another website pointing its name at this computer")
+        self.assertEqual(self.ask(here, "/api/live/settings", {"passphrase": "x"}, Host="evil.example")[0], 403)
+        self.assertEqual(self.ask(here, "/api/live/settings", {"passphrase": "x"}, **{"X-SCHIT": "0"})[0], 404)
+        for path in ("/api/live", "/api/live/nearby"):
+            self.assertEqual(self.ask(tablet, path)[0], 401)
+        for path in ("/api/live/settings", "/api/live/code", "/api/live/forget", "/api/live/off", "/api/sync"):
+            self.assertEqual(self.ask(tablet, path, {})[0], 403, path)
+        self.assertEqual(self.ask(tablet, "/api/live/pair", {"code": ""})[0], 400)
+        code = self.ask(here, "/api/live/code", {})[1]["code"]
+        cookie = self.ask(tablet, "/api/live/pair", {"code": f"{code[:3]} {code[3:]}"})[2].split(";")[0]
+        status, seen, _ = self.ask(tablet, "/api/live", Cookie=cookie)
+        self.assertEqual((status, "address" in seen, seen["tablet"]), (200, False, True))
+        self.assertEqual(self.ask(tablet, "/api/live/pair", {"code": code})[0], 400, "a code works once")
+        self.ask(here, "/api/live/forget", {})
+        self.assertEqual(self.ask(tablet, "/api/live", Cookie=cookie)[0], 401)
+
+    def test_a_code_dies_after_wrong_guesses(self):
+        code = live.new_code()["code"]
+        for _ in range(live.GUESSES):
+            self.assertIsNone(live.pair("nope"))
+        self.assertIsNone(live.pair(code))
+
+    def test_settings(self):
+        service.change_live("settings", {"passphrase": " secret ", "address": "192.168.1.20"})
+        self.assertEqual((live.settings()["passphrase"], live.settings()["address"]), ("secret", "192.168.1.20:2942"))
+        self.assertEqual((sync.DATA / "live.json").stat().st_mode & 0o777, 0o600)
+        self.assertNotIn("secret", json.dumps(service.live_state(False)))
+        service.change_live("settings", {"address": "pc.local:3000"})
+        self.assertEqual((live.settings()["passphrase"], live.settings()["address"]), ("secret", "pc.local:3000"), "a blank passphrase keeps the saved one")
+        for bad in ({"address": "http://x/y"}, {"address": "x:80"}, {"passphrase": "a\nb"}, {"passphrase": "x" * 129}):
+            with self.assertRaises(service.Problem, msg=bad):
+                service.change_live("settings", bad)
+        service.change_live("off", {})
+        self.assertEqual(live.settings()["passphrase"], "")
+
+    def places(self):
+        spot = lambda uid, name, orbit, around, has, system="Stanton", short="": {"id": uid, "name": name, "short": short, "system": system, "orbit": orbit, "around": around, "has": has}
+        data = market(price(1, "a", buy=10, stock=500, seen=2e9), price(1, "b", sell=15, seen=2e9))
+        data["guide"] = [spot("s1", "Everus Harbor", 1, ["Hurston"], ["trade", "repair"]), spot("s2", "ARC-L1 Wide Forest Station", 2, ["ArcCorp Lagrange Point 1", "ArcCorp"], ["refinery"], short="ARC-L1"),
+                         spot("o1", "Shed", 1, ["Aberdeen", "Hurston"], ["refuel"]), spot("o2", "Barn", 1, ["Ita", "Hurston"], ["refuel"]), spot("s3", "Pyro Gateway (Stanton)", 4, [], []),
+                         spot("s4", "Orbituary", 3, ["Bloom"], ["medical"], "Pyro")]
+        data["terminals"]["a"]["spot"] = "s1"
+        return data
+
+    def test_finding_your_way(self):
+        data = self.places()
+        at = lambda *path: nearby.locate(data, list(path))
+        self.assertEqual((at("Stanton", "Hurston", "Everus Harbor")["place"]["id"], at("Stanton System", "ArcCorp", "ARC-L1")["place"]["id"], at("Stanton", "Pyro Gateway")["place"]["id"]), ("s1", "s2", "s3"))
+        self.assertEqual((at("Stanton", "Hurston", "Ita", "Some cave")["orbit"], at("Stanton", "Hurston", "Ita", "Some cave")["place"]), (1, None))
+        self.assertEqual((at(), at("Terra"), at("Stanton")["orbit"]), (None, None, None))
+        near = {n["service"]: (n["name"], n["distance"], n["here"]) for n in nearby.nearest(data, at("Stanton", "Hurston", "Ita", "Some cave"))}
+        self.assertEqual(near, {"trade": ("Everus Harbor", 0, False), "repair": ("Everus Harbor", 0, False), "refuel": ("Barn", 0, False), "refinery": ("ARC-L1 Wide Forest Station", 60.0, False)})
+        self.assertEqual((nearby.sellers(data, at("Stanton", "Hurston", "Everus Harbor")), nearby.sellers(data, at("Stanton", "Hurston"))), (({"a"}, "here"), ({"a", "d"}, "around")))
+
+    def test_ships(self):
+        data = {"ships": [{"name": n} for n in ("Cutlass Black", "Aurora Mk I MR", "Constellation Mk IV Taurus", "Mustang Alpha", "Mustang Alpha Vindicator")]}
+        name = lambda said: (nearby.ship(data, said) or {}).get("name")
+        self.assertEqual((name("RSI Aurora Mk I MR"), name("Consolidated Outland Mustang Alpha Vindicator"), name("Greycat PTV")), ("Aurora Mk I MR", "Mustang Alpha Vindicator", None))
+
+    def test_contract_titles(self):
+        for ours, theirs, same in (("Wanted: (target name)", "Wanted: Bob  Smith", True), ("Defend (location) from Outlaws", "Defend Shady Glen From Outlaws", True), ("Defend (location) from Outlaws", "Defend Shady Glen", False),
+                                   ("(location)", "Anything", False), ("Death and cargo", "Death and cargo", True)):
+            self.assertEqual(nearby.same_title(ours, theirs), same, ours)
+
+    def test_advice(self):
+        self.game.hear(frame(ship="RSI Hauler", balance=200))
+        with mock.patch.object(trade, "_data", self.places()), mock.patch.object(sync, "DB", Path("/nowhere")):
+            got = service.live_nearby()
+            self.assertEqual((got["here"]["place"]["name"], got["trade"]["ship"]["name"], got["trade"]["scope"]), ("Everus Harbor", "Hauler", "here"))
+            self.assertEqual([(r["scu"], r["limit"], r["profit"]) for r in got["trade"]["items"]], [(20, "budget", 100)])
+            self.game.hear(frame(2, state=1))
+            self.assertEqual(service.live_nearby(), {"playing": False})
 
 
 class Text(unittest.TestCase):

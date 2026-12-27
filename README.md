@@ -19,7 +19,7 @@ drop chances and quality effects fill in over the next few minutes.
 
 To update later: `git pull`, then `docker compose up -d --build` again.
 
-Without Docker: `python3 service.py` (Python 3.9 or newer, nothing to install).
+Without Docker: `python3 service.py` (Python 3.9 or newer). Only the Live page needs a package: `pip install grpcio`.
 
 ## What's in it
 
@@ -32,8 +32,41 @@ Without Docker: `python3 service.py` (Python 3.9 or newer, nothing to install).
 - **Locations**: search by service ("refinery", "ground vehicles") or by place, moon or shop, and see what each location has. Filter by
   major stations, planets and moons, or Lagrange points.
 - **Trade**: the most profitable cargo runs for your ship, cargo space and budget, per run and per hour.
+- **Live**: your own game as you play. Where you are, your ship, balance and tracked contract, with the nearest services, the best
+  trades from there and the blueprints the contract can award. Setup is below.
 - **Halo maps**: Aaron Halo (Stanton), Glaciem Ring and Keeger Belt (Nyx), and Akiro Cluster (Pyro).
 - **Looks**: a light mode, and nineteen dark styles: Captain Hober (what new visitors get), Origin, RSI, Anvil, Drake, LCARS, Star Wars, Aliens, Outland, 2001 / 2010, Silent Running, The Matrix, Akira, Robotech, Robotech Genesis, Cowboy Bebop, Blade Runner, Terminator and Battle Beyond the Stars. "Set as default" makes the page always open in that look; without one it opens in the last look used. Both are remembered per browser.
+
+## Live data from your game
+
+Needs Star Citizen 5.0 or later. SCHIT should run on the computer you play on.
+
+1. In the game, open Options, then Comms, FOIP, VR & Head Tracking. Set **Game Telemetry** to Yes. Leave Game Telemetry Actions off.
+2. Click **Game Telemetry Passphrase** to copy it.
+3. In SCHIT, open **Live**, paste the passphrase and press Connect.
+
+If the game is on another computer, also set Local Services Access to External in the game, and enter that computer's address on the Live page.
+That connection isn't encrypted, so only do it on a home network you trust.
+
+### On a tablet or phone
+
+1. Next to `docker-compose.yml`, make a file named `.env` containing `SCHIT_TABLET=0.0.0.0`, then run `docker compose up -d`.
+   Your firewall may ask whether to allow it: allow private networks only.
+2. On the tablet, on the same Wi-Fi, open `http://` followed by your computer's address and `:8771`, such as `http://192.168.1.20:8771`.
+3. Open **Live** there. On the computer, open Live, then Tablets and phones, and press **Show a code**. Type it on the tablet.
+
+In Safari or Chrome, "Add to Home Screen" gives it an icon. The rest of SCHIT opens on the tablet without a code, but live data needs one.
+The Wi-Fi connection is plain HTTP, so use it only at home. Never open port 8771 to the internet.
+
+### What it does with your data
+
+It only reads: it can't press anything in the game. Live data is held in memory, never written down, and goes only to this computer and the devices
+you pair. It isn't sent to the author, RSI or your guild. SCHIT saves the passphrase, the game's address and a fingerprint of each paired device,
+in its own data folder. "Disconnect and forget the passphrase" and "Unpair every device" on the Live page delete them.
+For help or a privacy question, open an issue on this repo.
+
+It can't see your cargo, refinery jobs or mining scans, because the game doesn't share them. The game may change what it shares in any update.
+This tool is independent, and is neither endorsed nor supported by RSI or Cloud Imperium Games.
 
 ## Where the data comes from
 

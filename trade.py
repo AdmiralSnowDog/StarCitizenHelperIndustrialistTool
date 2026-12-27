@@ -16,7 +16,7 @@ import guide
 import sync
 
 API = os.environ.get("SCHIT_TRADE_API", "https://api.uexcorp.uk/2.0")
-SCHEMA = 4                     # raise when the shape of the file changes
+SCHEMA = 5                     # raise when the shape of the file changes
 PRICES_EVERY = 3600
 PLACES_EVERY = 7 * 24 * 3600   # terminals, distances, ships, refinery bonuses and the location guide
 TOO_OLD = 30 * 24 * 3600       # a price nobody has confirmed for this long isn't worth flying for
@@ -147,7 +147,8 @@ def gap(data, a, b):
 
 
 def best(data, scu, speed, spool, budget=None, start=None, system=None, legal=False, minutes=30, sort="hour", now=None):
-    """The best buyer for each cargo at each terminal. An hour is as many there-and-back trips as fit, returning empty."""
+    """The best buyer for each cargo at each terminal. `start` is a set of terminals.
+    An hour is as many there-and-back trips as fit, returning empty."""
     now, illegal = now or time.time(), set(data["illegal"])
     live = [p for p in data["prices"] if p["at"] in data["terminals"] and now - p["seen"] < TOO_OLD and not (legal and p["goods"] in illegal)
             and (not system or data["terminals"][p["at"]]["system"] == system)]
@@ -157,7 +158,7 @@ def best(data, scu, speed, spool, budget=None, start=None, system=None, legal=Fa
             buyers.setdefault(p["goods"], []).append(p)
     found = {}
     for a in live:
-        if not a["buy"] or not a["stock"] or (start and a["at"] != start):
+        if not a["buy"] or not a["stock"] or (start and a["at"] not in start):
             continue
         for b in buyers.get(a["goods"], ()):
             if b["at"] == a["at"] or b["sell"] <= a["buy"]:

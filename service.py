@@ -7,6 +7,7 @@
 
 import argparse
 import json
+import os
 import re
 import threading
 import traceback
@@ -15,6 +16,8 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import guide
+import live
+import nearby
 import refine
 import routes
 import sync
@@ -26,7 +29,7 @@ HALO = json.loads((HERE / "halo.json").read_text())
 BANDS = {b["band"]: b for b in HALO["aaron_halo"]["bands"]}
 PAGE = 50
 FILES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"), "/maps.js": ("maps.js", "text/javascript"),
-         "/theme.js": ("theme.js", "text/javascript"), "/style.css": ("style.css", "text/css"), "/icon.svg": ("icon.svg", "image/svg+xml"),
+         "/live.js": ("live.js", "text/javascript"), "/theme.js": ("theme.js", "text/javascript"), "/style.css": ("style.css", "text/css"), "/icon.svg": ("icon.svg", "image/svg+xml"),
          **{f"/logo-{n}.png": (f"logo-{n}.png", "image/png") for n in ("default", "origin", "rsi", "anvil", "robotech", "genesis", "akira", "bebop", "silentrunning", "bladerunner", "battlebeyond")}}
 
 
@@ -320,13 +323,68 @@ def trade_routes(q):
     speed, spool = (ship["speed"], ship["spool"]) if ship and ship["speed"] else trade.usual_speed(data)
     if q.get("from") and q["from"] not in data["terminals"]:
         raise Problem(400, "That starting point isn't in the list.")
-    found = trade.best(data, amounts["scu"], speed, spool, amounts["budget"], q.get("from"), q.get("system"), q.get("legal") == "1",
+    found = trade.best(data, amounts["scu"], speed, spool, amounts["budget"], {q["from"]} if q.get("from") else None, q.get("system"), q.get("legal") == "1",
                        amounts["minutes"], "run" if q.get("sort") == "run" else "hour")
     sellers = {p["at"] for p in data["prices"] if p["buy"]}
     return {"scu": amounts["scu"], "minutes": amounts["minutes"], "speed": speed, "speed_known": bool(ship and ship["speed"]), "priced": data["priced"],
             "error": trade.STATE["error"], "total": len(found), "items": found[:trade.SHOWN], "ships": [{k: s[k] for k in ("id", "name", "scu")} for s in data["ships"]],
             "terminals": sorted(({"id": i, "name": t["name"], "system": t["system"]} for i, t in data["terminals"].items() if i in sellers),
                                 key=lambda t: (t["system"], t["name"]))}
+
+
+def live_state(tablet):
+    saved = live.settings()
+    return {**live.GAME.snapshot(), "tablet": tablet, **({} if tablet else {"address": saved["address"], "ready": bool(saved["passphrase"]), "tablets": len(saved["tablets"])})}
+
+
+def live_nearby():
+    """What SCHIT can say about where you are, what you fly, what you can spend and the contract you track."""
+    said = live.GAME.snapshot()
+    now = said["now"]
+    if not now or not now["playing"]:
+        return {"playing": False}
+    data, out = trade.load(), {"playing": True, "here": None, "nearest": [], "trade": None, "contract": None, "services": {k: v[0] for k, v in guide.SERVICES.items()}}
+    if data:
+        here = nearby.locate(data, now["where"])
+        out["here"] = here and {k: here[k] for k in ("system", "label", "place")}
+        out["nearest"] = nearby.nearest(data, here)
+        flown = said["flown"] and nearby.ship(data, said["flown"])
+        start, scope = nearby.sellers(data, here)
+        if flown and start and now["balance"] > 0:
+            speed, spool = (flown["speed"], flown["spool"]) if flown["speed"] else trade.usual_speed(data)
+            found = trade.best(data, flown["scu"], speed, spool, now["balance"], start, legal=True)
+            out["trade"] = {"ship": {k: flown[k] for k in ("id", "name", "scu")}, "scope": scope, "budget": now["balance"], "items": found[:5]}
+        else:
+            out["trade"] = {"ship": flown and {k: flown[k] for k in ("id", "name", "scu")}, "scope": scope, "budget": now["balance"], "items": []}
+    if now["contract"] and sync.DB.exists():
+        db = sync.connect()
+        try:
+            out["contract"] = nearby.contract(db, now["contract"])
+        finally:
+            db.close()
+    return out
+
+
+def change_live(what, sent):
+    if what == "settings":
+        address = live.good_address(str(sent.get("address") or live.ADDRESS))
+        passphrase = str(sent.get("passphrase") or "").strip() or live.settings()["passphrase"]
+        if not address:
+            raise Problem(400, "The address should look like 192.168.1.20 or 192.168.1.20:2942.")
+        if not passphrase or len(passphrase) > 128 or not passphrase.isascii() or not passphrase.isprintable():
+            raise Problem(400, "Paste the passphrase from the game's options.")
+        live.save(address=address, passphrase=passphrase)
+        live.GAME.restart()
+    elif what == "off":
+        live.save(passphrase="")
+        live.GAME.restart()
+    elif what == "code":
+        return live.new_code()
+    elif what == "forget":
+        live.save(tablets=[])
+    else:
+        raise Problem(404, "No such address.")
+    return {"ok": True}
 
 
 LISTS = {"status": status, "search": search, "blueprints": blueprints, "missions": missions, "ores": ores, "halo": halo,
@@ -363,14 +421,38 @@ def answer(path, q):
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "schit"
+    tablet = False
 
-    def reply(self, code, body, kind="application/json"):
+    def may_see_live(self):
+        """Telemetry is for the player's own screens: this computer, and tablets that were given a code."""
+        if self.tablet:
+            jar = dict(c.strip().split("=", 1) for c in (self.headers.get("Cookie") or "").split(";") if "=" in c)
+            if not live.paired(jar.get("schit")):
+                raise Problem(401, "This device isn't paired yet.")
+        elif not re.fullmatch(r"(localhost|127\.0\.0\.1|\[::1\])(:\d+)?", self.headers.get("Host") or ""):
+            raise Problem(403, "Live data on another device needs the tablet address. The README has the steps.")
+
+    def body(self):
+        size = self.headers.get("Content-Length") or "0"
+        if not size.isdigit() or int(size) > 4096:
+            raise Problem(400, "That is too long.")
+        try:
+            sent = json.loads(self.rfile.read(int(size)) or b"{}")
+        except ValueError:
+            sent = None
+        if not isinstance(sent, dict):
+            raise Problem(400, "The server couldn't read that.")
+        return sent
+
+    def reply(self, code, body, kind="application/json", cookie=None):
         data = body if isinstance(body, bytes) else json.dumps(body).encode()
         self.send_response(code)
         self.send_header("Content-Type", f"{kind}; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-cache")
         self.send_header("X-Content-Type-Options", "nosniff")
+        if cookie:
+            self.send_header("Set-Cookie", f"schit={cookie}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Strict")
         self.send_header("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'")
         self.end_headers()
         if self.command != "HEAD":
@@ -394,6 +476,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def get(self):
         url = urlsplit(self.path)
+        if url.path in ("/api/live", "/api/live/nearby"):
+            self.may_see_live()
+            return self.reply(200, live_state(self.tablet) if url.path == "/api/live" else live_nearby())
         if url.path.startswith("/api/"):
             return self.reply(200, answer(url.path, {k: v[0] for k, v in parse_qs(url.query).items()}))
         if url.path not in FILES:
@@ -406,7 +491,19 @@ class Handler(BaseHTTPRequestHandler):
 
     def post(self):
         # The custom header stops other websites from triggering this through a visitor's browser.
-        if self.path != "/api/sync" or self.headers.get("X-SCHIT") != "1":
+        if self.headers.get("X-SCHIT") != "1":
+            raise Problem(404, "No such address.")
+        if self.tablet:
+            if self.path != "/api/live/pair":
+                raise Problem(403, "Do that on the computer SCHIT runs on.")
+            token = live.pair(str(self.body().get("code") or ""))
+            if not token:
+                raise Problem(400, "That code didn't work. Get a new one on the computer SCHIT runs on.")
+            return self.reply(200, {"ok": True}, cookie=token)
+        if self.path.startswith("/api/live/"):
+            self.may_see_live()
+            return self.reply(200, change_live(self.path.removeprefix("/api/live/"), self.body()))
+        if self.path != "/api/sync":
             raise Problem(404, "No such address.")
         if sync.STATE["running"]:
             raise Problem(409, "A sync is already running.")
@@ -418,15 +515,24 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
+class Tablet(Handler):
+    """The same site on its own port, for other devices at home. Its port is how we know a visitor isn't this computer."""
+    tablet = True
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8770)
+    p.add_argument("--tablet-host", default=os.environ.get("SCHIT_TABLET", "127.0.0.1"), help="0.0.0.0 lets tablets on your network connect")
+    p.add_argument("--tablet-port", type=int, default=8771)
     p.add_argument("--no-sync", action="store_true", help="serve the data already downloaded")
     a = p.parse_args()
     if not a.no_sync:
         threading.Thread(target=sync.forever, daemon=True).start()
         threading.Thread(target=trade.forever, daemon=True).start()
+    live.GAME.start()
+    threading.Thread(target=ThreadingHTTPServer((a.tablet_host, a.tablet_port), Tablet).serve_forever, daemon=True).start()
     print(f"SCHIT is on http://{a.host}:{a.port}", flush=True)
     ThreadingHTTPServer((a.host, a.port), Handler).serve_forever()
 

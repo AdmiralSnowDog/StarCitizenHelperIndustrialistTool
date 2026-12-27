@@ -1,6 +1,6 @@
 # SCHIT (Star Citizen Helper: Industrialist Toolkit)
 
-Self-hosted Star Citizen crafting and mining reference. Python standard library only, SQLite, plain-JS front end with no
+Self-hosted Star Citizen crafting and mining reference. Python standard library only (except `grpcio`, for the Live page), SQLite, plain-JS front end with no
 build step. Docker is the main way to run it. See README.md.
 
 ```bash
@@ -18,7 +18,11 @@ python3 -m unittest discover tests  # tests; they never touch the network
 - `refine.py`: the refinery calculator, using UEX bonuses and prices held by `trade.py`. `refining.json` has the hand-kept yields, fees and times with
   their sources. UEX only rates methods 1 to 3, and other sites' refining times are made-up tiers. Unmeasured fees and times are shown as unknown.
 - `guide.py`: the location guide, downloaded by `trade.py`. Terminals beat UEX's ticked boxes for refineries and trade; some boxes are wrong.
-- `service.py`: JSON API and static files.
+- `live.py`: reads the game's official Telemetry API (gRPC, hand-decoded; field numbers from CIG's `.proto` files) and holds settings and paired tablets.
+  `nearby.py` matches what it says to our places, ships and missions. CIG's
+  [terms](https://github.com/cig-oss/starcitizen-sdk/blob/HEAD/LICENSE) apply: read only here, keep telemetry on the player's own devices, never store,
+  log or pool it, and no game logos on the Live page.
+- `service.py`: JSON API and static files. Port 8770 is this computer; 8771 is the same site for tablets, where live data needs pairing and nothing can be changed.
 - `halo.json`: hand-kept survey facts, each with its source. Don't add numbers that have no source.
 - `web/theme.js` picks the look; each one is a `:root[data-theme]` block in `web/style.css`. Its logo is the matching `#logo-…` symbol in
   `web/index.html`. Captain Hober, Origin, RSI, Anvil, both Robotech styles, Akira, Cowboy Bebop, Silent Running, Blade Runner and Battle Beyond the Stars use pictures

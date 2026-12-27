@@ -1,0 +1,91 @@
+"""Ties what the game says (a place name, a ship, a contract title) to what SCHIT knows about them."""
+
+import re
+
+import trade
+
+NEAREST = ("refinery", "trade", "refuel", "repair", "medical")
+
+
+def plain(name):
+    return trade.simple(re.sub(r"\(.*?\)", "", name or ""))
+
+
+def locate(data, path):
+    """The game names a place from the outside in: system, planet, moon, spot. Match the innermost name we know."""
+    system = next((s for s in ("Stanton", "Pyro", "Nyx") if path and s.lower() in path[0].lower()), None)
+    if not system:
+        return None
+    here = {"system": system, "label": path[-1], "place": None, "orbit": None, "around": [trade.simple(p) for p in path]}
+    places = [p for p in data["guide"] if p["system"] == system]
+    for name in reversed(path[1:]):
+        found = next((p for p in places if name and plain(name) in (plain(p["name"]), plain(p["short"]))), None)
+        if found:
+            return {**here, "place": {"id": found["id"], "name": found["name"]}, "orbit": found["orbit"]}
+        orbit = next((p["orbit"] for p in places if p["orbit"] and plain(name) in [plain(a) for a in p["around"]] and plain(name) != plain(system)), None)
+        if orbit:
+            return {**here, "orbit": orbit}
+    return here
+
+
+def nearest(data, here):
+    """The closest place with each service, in the same system. Within one planet's reach, the same moon comes first."""
+    if not here or not here["orbit"]:
+        return []
+    found = []
+    for service in NEAREST:
+        best = None
+        for p in data["guide"]:
+            if p["system"] != here["system"] or service not in p["has"] or not p["orbit"]:
+                continue
+            gap = trade.gap(data, here["orbit"], p["orbit"])
+            if gap is None:
+                continue
+            at = here["place"] and p["id"] == here["place"]["id"]
+            rank = (not at, gap, -sum(trade.simple(a) in here["around"] for a in p["around"]), p["name"])
+            if best is None or rank < best[0]:
+                best = rank, {"service": service, "id": p["id"], "name": p["name"], "near": (p["around"] or [p["system"]])[0], "distance": gap, "here": bool(at)}
+        if best:
+            found.append(best[1])
+    return found
+
+
+def sellers(data, here):
+    """Trade terminals to load up at: right here, or failing that around the same body."""
+    if not here:
+        return set(), None
+    inside = {i for i, t in data["terminals"].items() if here["place"] and t.get("spot") == here["place"]["id"]}
+    if inside:
+        return inside, "here"
+    around = {i for i, t in data["terminals"].items() if here["orbit"] and t["orbit"] == here["orbit"]}
+    return (around, "around") if around else (set(), None)
+
+
+def ship(data, name):
+    """The game says "RSI Aurora Mk I MR", UEX says "Aurora Mk I MR": the longest name that fits."""
+    said = trade.simple(name)
+    return max((s for s in data["ships"] if trade.simple(s["name"]) in said), key=lambda s: len(s["name"]), default=None)
+
+
+def same_title(ours, theirs):
+    """Ours can have blanks, such as "Wanted: (target name)"."""
+    ours, theirs = (" ".join(t.lower().split()) for t in (ours, theirs))
+    known = re.split(r"\([a-z ]+\)", ours)
+    return len(re.sub(r"\W", "", "".join(known))) > 5 and re.fullmatch(".+".join(map(re.escape, known)), theirs) is not None
+
+
+def contract(db, tracked):
+    """The missions the tracked contract could be, and what blueprints they can award."""
+    rows = [dict(r) for r in db.execute("SELECT id, key, title, faction FROM mission WHERE released")]
+    found = [r for r in rows if tracked["id"] and tracked["id"].lower() in (r["id"].lower(), (r["key"] or "").lower())]
+    if not found and tracked["title"]:
+        found = [r for r in rows if same_title(r["title"], tracked["title"])]
+        exact = [r for r in found if r["title"].lower() == tracked["title"].lower()]
+        by = [r for r in exact or found if r["faction"] and tracked["giver"] and trade.simple(r["faction"]) == trade.simple(tracked["giver"])]
+        found = by or exact or found
+    if not found:
+        return None
+    marks = ",".join("?" * len(found))
+    prints = [dict(r) for r in db.execute(f"""SELECT b.id, b.name, max(r.chance) AS chance FROM reward r JOIN blueprint b ON b.id = r.blueprint
+        WHERE r.mission IN ({marks}) GROUP BY b.id ORDER BY max(r.chance) DESC, b.name""", [r["id"] for r in found])]
+    return {"id": found[0]["id"], "title": found[0]["title"], "versions": len(found), "blueprints": prints}

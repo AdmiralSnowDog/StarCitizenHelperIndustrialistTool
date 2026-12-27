@@ -1,0 +1,277 @@
+"""Live data from the player's own game: Star Citizen's official Telemetry API (5.0 and later).
+
+Read only. Nothing here can press a button in the game, nothing is written down except the address, the passphrase and
+which tablets are paired, and nothing is ever sent anywhere but the player's own screens. CIG's terms require all three:
+https://github.com/cig-oss/starcitizen-sdk/blob/HEAD/LICENSE
+
+The API is gRPC, so this is the one part of SCHIT that needs a package (grpcio). Without it the rest still runs.
+"""
+
+import hashlib
+import json
+import math
+import os
+import re
+import secrets
+import struct
+import threading
+import time
+
+import sync
+
+try:
+    import grpc
+except ImportError:
+    grpc = None
+
+METHOD = "/sc.game.telemetry.v1.GameTelemetryService/TelemetryStream"
+ADDRESS = os.environ.get("SCHIT_GAME", "127.0.0.1:2942")
+FROZEN = 5         # seconds without a new frame before what we have counts as old
+CODE_LASTS = 300
+GUESSES = 5
+
+# The parts of a frame SCHIT uses, by field number: (name, kind). A dict is a message; a list holds what repeats.
+NAME = {1: ("id", "text"), 2: ("name", "text")}
+GAUGE = {1: ("current", "float"), 2: ("max", "float")}
+FRAME = {
+    1: ("header", {1: ("sequence", "int")}),
+    3: ("vehicle", {2: ("state", {
+        1: ("name", "text"), 2: ("class", "text"), 4: ("type", "int"), 11: ("health", "float"),
+        8: ("flight", {1: ("state", {1: ("landed", "bool")}), 3: ("instruments", {1: ("speed", "float"), 2: ("hydrogen", "float"), 3: ("quantum", "float")})}),
+        10: ("shields", {1: ("level", "float")}),
+        13: ("travel", {1: ("state", "int"), 4: ("to", NAME), 5: ("eta", "float")}),
+    })}),
+    6: ("actor", {
+        1: ("vitals", {1: ("health", GAUGE), 2: ("oxygen", GAUGE), 3: ("food", GAUGE), 4: ("water", GAUGE)}),
+        2: ("state", {
+            1: ("moving", "int"), 4: ("balance", "int"), 8: ("crime", "int"),
+            6: ("location", {1: ("path", [NAME]), 2: ("law", NAME), 3: ("armistice", "bool")}),
+            7: ("contract", {1: ("revision", "int"), 2: ("details", {
+                1: ("id", "text"), 2: ("title", "text"), 3: ("giver", "text"), 4: ("objective", {1: ("text", "text")}),
+                5: ("done", "int"), 6: ("total", "int"), 7: ("ends", "int")})}),
+        }),
+    }),
+    9: ("game", {1: ("state", "int"), 2: ("menu", "bool")}),
+}
+SHIP, SEATED, IN_GAME, TRAVELING = 1, 3, 3, 4
+
+
+def varint(data, at):
+    value = shift = 0
+    while True:
+        byte = data[at]
+        at += 1
+        value |= (byte & 127) << shift
+        if byte < 128:
+            return value, at
+        shift += 7
+
+
+def read(data, shape):
+    """One Protocol Buffers message, keeping only the fields in `shape`. A field that isn't sent isn't in the answer."""
+    out, at = {}, 0
+    while at < len(data):
+        tag, at = varint(data, at)
+        number, wire = tag >> 3, tag & 7
+        if wire == 0:
+            value, at = varint(data, at)
+        elif wire == 1:
+            value, at = data[at:at + 8], at + 8
+        elif wire == 2:
+            size, at = varint(data, at)
+            value, at = data[at:at + size], at + size
+            if len(value) != size:
+                raise ValueError("The message was cut short")
+        elif wire == 5:
+            value, at = data[at:at + 4], at + 4
+        else:
+            raise ValueError(f"Unknown wire type {wire}")
+        if number not in shape:
+            continue
+        name, kind = shape[number]
+        if isinstance(kind, list):
+            out.setdefault(name, []).append(read(value, kind[0]))
+        elif isinstance(kind, dict):
+            out[name] = {**out.get(name, {}), **read(value, kind)}
+        elif kind == "text":
+            out[name] = value.decode("utf-8", "replace")
+        elif kind == "float":
+            number = struct.unpack("<f", value)[0]
+            out[name] = number if math.isfinite(number) else 0.0
+        elif kind == "bool":
+            out[name] = bool(value)
+        else:
+            out[name] = value - (1 << 64) if value >> 63 else value
+    return out
+
+
+def simplify(frame, contract):
+    """What the page shows. Protocol Buffers leaves out zeros, so a missing number inside a part that is there means 0."""
+    actor, ship = frame.get("actor"), frame.get("vehicle", {}).get("state")
+    out = {"playing": frame.get("game", {}).get("state") == IN_GAME and actor is not None, "where": [], "ship": None, "body": None, "contract": None}
+    if actor is None:
+        return out
+    state, vitals = actor.get("state", {}), actor.get("vitals", {})
+    location = state.get("location", {})
+    out.update(where=[p.get("name", "") for p in location.get("path", []) if p.get("name")], law=location.get("law", {}).get("name"),
+               armistice=location.get("armistice", False), balance=state.get("balance", 0), crime=state.get("crime", 0), seated=state.get("moving") == SEATED)
+    out["body"] = {k: min(1, max(0, g.get("current", 0) / g["max"])) for k, g in vitals.items() if g.get("max")}
+    if ship is not None:
+        flight = ship.get("flight", {})
+        dials, travel = flight.get("instruments"), ship.get("travel", {})
+        out["ship"] = {"name": ship.get("name") or ship.get("class") or "Unknown", "flies": ship.get("type") == SHIP, "landed": flight.get("state", {}).get("landed", False),
+                       "health": ship.get("health"), "shields": ship["shields"].get("level", 0) if "shields" in ship else None,
+                       "hydrogen": dials.get("hydrogen", 0) if dials is not None else None, "quantum": dials.get("quantum") if dials is not None else None,
+                       "speed": dials.get("speed", 0) if dials is not None else None,
+                       "travel": {"to": travel.get("to", {}).get("name"), "eta": travel.get("eta")} if travel.get("state") == TRAVELING else None}
+    if contract and "contract" in state:
+        out["contract"] = {"id": contract.get("id", ""), "title": contract.get("title", ""), "giver": contract.get("giver", ""), "objective": contract.get("objective", {}).get("text", ""),
+                           "done": contract.get("done", 0), "total": contract.get("total", 0), "ends": contract.get("ends")}
+    return out
+
+
+class Game:
+    """Keeps one connection to the game open, and the last thing it said."""
+
+    def __init__(self):
+        self.lock, self.wake = threading.Lock(), threading.Event()
+        self.call, self.started = None, False
+        self.forget()
+        self.status, self.problem = "off", None
+
+    def forget(self):
+        self.now, self.heard, self.contract, self.revision, self.flown, self.sequence = None, 0, None, None, None, None
+
+    def hear(self, data):
+        frame = read(data, FRAME)
+        tracked = frame.get("actor", {}).get("state", {}).get("contract")
+        with self.lock:
+            if tracked is None:
+                self.contract = self.revision = None
+            elif "details" in tracked:  # sent once for each revision
+                self.contract, self.revision = tracked["details"], tracked.get("revision")
+            elif tracked.get("revision") != self.revision:
+                self.contract = None
+            now = simplify(frame, self.contract)
+            if now["ship"] and now["ship"]["flies"]:
+                self.flown = now["ship"]["name"]
+            sequence = frame.get("header", {}).get("sequence")
+            if sequence != self.sequence or self.now is None:  # the same number again means the stream is stuck
+                self.heard, self.sequence = time.monotonic(), sequence
+            self.now, self.status, self.problem = now, "connected", None
+
+    def snapshot(self):
+        with self.lock:
+            fresh = self.now is not None and time.monotonic() - self.heard < FROZEN
+            status = "waiting" if self.status == "connected" and not fresh else self.status
+            return {"status": status, "problem": self.problem, "now": self.now if fresh and status == "connected" else None, "flown": self.flown}
+
+    def connect(self, address, passphrase):
+        channel = grpc.insecure_channel(address, options=[("grpc.keepalive_time_ms", 30000), ("grpc.enable_http_proxy", 0)])
+        try:
+            self.call = channel.unary_stream(METHOD, request_serializer=lambda b: b, response_deserializer=lambda b: b)(
+                b"", metadata=(("authorization", f"Bearer {passphrase}"),))
+            for data in self.call:
+                self.hear(data)
+            return "waiting", "The game closed the connection."
+        except grpc.RpcError as e:
+            code = e.code()
+            if code == grpc.StatusCode.UNAUTHENTICATED:
+                return "refused", "The game didn't accept that passphrase. Copy it again from the game's options."
+            if code == grpc.StatusCode.UNIMPLEMENTED:
+                return "refused", "Something answered at that address, but it isn't Star Citizen's telemetry."
+            return "waiting", None
+        finally:
+            self.call = None
+            channel.close()
+
+    def forever(self):
+        while True:
+            self.wake.clear()
+            saved = settings()
+            if not grpc or not saved.get("passphrase"):
+                status, problem, wait = "off", None if grpc else "This copy of SCHIT is missing the grpcio package.", None
+            else:
+                try:
+                    status, problem = self.connect(saved["address"], saved["passphrase"])
+                except Exception as e:  # a frame we can't read: say so, and keep trying
+                    status, problem = "waiting", f"The game sent something SCHIT can't read ({type(e).__name__}). A new game version may need a SCHIT update."
+                wait = 30 if status == "refused" else 5
+            with self.lock:
+                self.status, self.problem = status, problem
+                self.now = None
+            self.wake.wait(wait)
+
+    def start(self):
+        if not self.started:
+            self.started = True
+            threading.Thread(target=self.forever, daemon=True).start()
+
+    def restart(self):
+        with self.lock:
+            self.forget()
+            self.status, self.problem = "waiting", None
+        self.wake.set()
+        call = self.call
+        if call:
+            call.cancel()
+
+
+GAME = Game()
+
+# ---- settings and tablets ----
+
+_file = threading.Lock()
+_code = {}
+
+
+def settings():
+    try:
+        return {"address": ADDRESS, "passphrase": "", "tablets": [], **json.loads((sync.DATA / "live.json").read_text())}
+    except (OSError, ValueError):
+        return {"address": ADDRESS, "passphrase": "", "tablets": []}
+
+
+def save(**changes):
+    with _file:
+        sync.DATA.mkdir(parents=True, exist_ok=True)
+        part = sync.DATA / "live.new"
+        part.unlink(missing_ok=True)
+        # Only the account SCHIT runs as may read it: the passphrase is in here.
+        with os.fdopen(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+            f.write(json.dumps({**settings(), **changes}))
+        os.replace(part, sync.DATA / "live.json")
+
+
+def good_address(text):
+    found = re.fullmatch(r"([A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\])(?::(\d{2,5}))?", text.strip())
+    if not found or (found[2] and not 1024 <= int(found[2]) <= 65535):
+        return None
+    return f"{found[1]}:{found[2] or 2942}"
+
+
+def digest(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def new_code():
+    _code.update(value=f"{secrets.randbelow(10 ** 6):06}", until=time.monotonic() + CODE_LASTS, left=GUESSES)
+    return {"code": _code["value"], "minutes": CODE_LASTS // 60}
+
+
+def pair(code):
+    """A tablet typed the code: give it a token of its own, or None. A code works once, and dies after a few wrong tries."""
+    with _file:
+        if not _code or time.monotonic() > _code["until"] or _code["left"] < 1:
+            return None
+        _code["left"] -= 1
+        if not secrets.compare_digest(_code["value"].encode(), re.sub(r"\s", "", code).encode()):
+            return None
+        _code.clear()
+    token = secrets.token_urlsafe(32)
+    save(tablets=[*settings()["tablets"], digest(token)])
+    return token
+
+
+def paired(token):
+    return bool(token) and any(secrets.compare_digest(digest(token), t) for t in settings()["tablets"])

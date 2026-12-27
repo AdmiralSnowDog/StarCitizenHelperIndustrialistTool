@@ -79,7 +79,7 @@ def download(fetch, terminals, vehicles):
                 continue  # wrecks, caves and view points
             around = [p.get(f) for f in ("city_name", "moon_name", "orbit_name", "planet_name")]
             found.append({"id": uid, "name": p["name"], "kind": kind, "areas": areas(k, p, has), "system": p["star_system_name"], "around": [a for a in dict.fromkeys(around) if a and a != p["name"]],
-                          "short": p.get("nickname") or "", "has": [s for s in SERVICES if s in has], "pads": [s for s in (p["pad_types"] or "").split(",") if s],
+                          "short": p.get("nickname") or "", "orbit": p["id_orbit"], "has": [s for s in SERVICES if s in has], "pads": [s for s in (p["pad_types"] or "").split(",") if s],
                           "armistice": bool(p["is_armistice"]), "seen": max([p["date_modified"], *(t["date_modified"] for t in stops)]),
                           "shops": sorted(({"id": str(t["id"]), "name": t["name"].removesuffix(f" - {p['name']}"), "type": t["type"]} for t in stops), key=lambda s: s["name"]),
                           "vehicles": sorted(deals, key=lambda o: (o["name"], o["how"], o["price"]))})
