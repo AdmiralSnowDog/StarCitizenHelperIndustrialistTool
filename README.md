@@ -29,7 +29,8 @@ Without Docker: `python3 service.py` (Python 3.9 or newer, nothing to install).
 - **Ores**: where each one is, its share of rocks there, and its scan signature.
 - **Refinery**: what a load of ore yields and earns at every refinery and with every method, with fees and times where they have been measured
   or you type in a quote. It also suggests a method for your load, and how to set the job up.
-- **Locations**: search by service ("refinery", "ground vehicles") or by place, moon or shop, and see what each location has.
+- **Locations**: search by service ("refinery", "ground vehicles") or by place, moon or shop, and see what each location has. Filter by
+  major stations, planets and moons, or Lagrange points.
 - **Trade**: the most profitable cargo runs for your ship, cargo space and budget, per run and per hour.
 - **Halo maps**: Aaron Halo (Stanton), Glaciem Ring and Keeger Belt (Nyx), and Akiro Cluster (Pyro).
 - **Looks**: a light mode, and nineteen dark styles: Captain Hober (what new visitors get), Origin, RSI, Anvil, Drake, LCARS, Star Wars, Aliens, Outland, 2001 / 2010, Silent Running, The Matrix, Akira, Robotech, Robotech Genesis, Cowboy Bebop, Blade Runner, Terminator and Battle Beyond the Stars. "Set as default" makes the page always open in that look; without one it opens in the last look used. Both are remembered per browser.

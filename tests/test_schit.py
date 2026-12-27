@@ -269,7 +269,7 @@ class Guide(unittest.TestCase):
     def setUp(self):
         boxes = {b: 0 for pair in guide.TICKED.values() for b in pair if b}
         place = lambda i, name, **kw: {**boxes, "id": i, "name": name, "star_system_name": "Nyx", "orbit_name": "Delamar", "pad_types": "S,M", "is_available_live": 1,
-                                       "is_visible": 1, "is_armistice": 1, "date_modified": NOW, **kw}
+                                       "is_visible": 1, "is_armistice": 1, "is_jump_point": 0, "date_modified": NOW, **kw}
         stop = lambda i, kind, name, **kw: {**boxes, "id": i, "type": kind, "name": name, "is_available_live": 1, "is_player_owned": 0, "date_modified": NOW, **kw}
         lists = {"space_stations": [place(1, "Theta", has_refinery=1, has_repair=1), place(2, "Gone", is_available_live=0)], "cities": [place(1, "Levski")], "outposts": [],
                  "poi": [place(1, "Cave"), place(2, "Diner", has_food=1)],
@@ -289,12 +289,19 @@ class Guide(unittest.TestCase):
             self.assertEqual(names(text=text), found, text)
         self.assertEqual((names(service="food"), names(system="Pyro")), (["Diner"], []))
 
+    def test_kinds_of_place(self):
+        kinds = lambda orbit, *has, kind="s", jump=0: guide.areas(kind, {"name": "X", "orbit_name": orbit, "is_jump_point": jump}, has)
+        self.assertEqual((kinds("Hurston", "shops"), kinds("Gate", "shops", jump=1)), (["major"], ["major"]))
+        self.assertEqual((kinds("Hurston Lagrange Point 1", "shops"), kinds("Monox Lagrange Point 4", "shops", "ship_buy")), (["lagrange"], ["major", "lagrange"]))
+        self.assertEqual((kinds("X", "shops"), kinds(None), kinds("Hurston", kind="o")), (["other"], ["other"], ["planet"]))
+        self.assertEqual([p["name"] for p in guide.search(self.places, area="planet")], ["Levski", "Diner"])
+
     def test_the_page_addresses(self):
         data = {**market(price(1, "11", buy=5, seen=2e9), price(1, "a", buy=6, seen=2e9)), "guide": self.places}
         with mock.patch.object(trade, "_data", data):
             self.assertEqual(service.answer("/api/locations", {"service": "refinery"})["total"], 1)
             self.assertEqual([g["buy"] for g in service.answer("/api/location/c1", {})["goods"]], [5])
-            for path, q in (("/api/location/c9", {}), ("/api/locations", {"service": "magic"})):
+            for path, q in (("/api/location/c9", {}), ("/api/locations", {"service": "magic"}), ("/api/locations", {"area": "magic"})):
                 with self.assertRaises(service.Problem):
                     service.answer(path, q)
 

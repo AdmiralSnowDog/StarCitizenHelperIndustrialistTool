@@ -344,7 +344,7 @@ const around = (p) => [...new Set([...p.around, p.system])].join(", ");
 async function locations(args) {
   const data = await api("locations", args);
   return h("div", {}, h("h1", {}, "Locations"),
-    filters("locations", args, [["q", "Place, moon, shop or service"], ["service", "Has", [["", "Anything"], ...Object.entries(data.services)]], ["system", "System", any(["Stanton", "Pyro", "Nyx"])]]),
+    filters("locations", args, [["q", "Place, moon, shop or service"], ["area", "Kind of place", [["", "Any"], ...Object.entries(data.areas)]], ["service", "Has", [["", "Anything"], ...Object.entries(data.services)]], ["system", "System", any(["Stanton", "Pyro", "Nyx"])]]),
     h("p", { class: "soft" }, plural(data.total, "location")),
     data.items.length ? table([
       ["Location", (p) => h("span", {}, link("location", p.id, p.name), h("span", { class: "soft small under" }, `${p.kind}, ${around(p)}`))],

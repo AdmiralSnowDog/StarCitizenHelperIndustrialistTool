@@ -274,8 +274,11 @@ def decimal(q, name, default, least=0):
 def locations(q):
     if q.get("service") and q["service"] not in guide.SERVICES:
         raise Problem(400, "Pick a service from the list.")
-    found, page = guide.search(prices()["guide"], q.get("q"), q.get("service"), q.get("system")), max(number(q, "page", 0), 0)
+    if q.get("area") and q["area"] not in guide.AREAS:
+        raise Problem(400, "Pick a kind of place from the list.")
+    found, page = guide.search(prices()["guide"], q.get("q"), q.get("service"), q.get("system"), q.get("area")), max(number(q, "page", 0), 0)
     return {"total": len(found), "page": page, "size": PAGE, "items": [{k: p[k] for k in ("id", "name", "kind", "system", "around", "has", "pads")} for p in found[page * PAGE:(page + 1) * PAGE]],
+            "areas": guide.AREAS,
             "services": {k: v[0] for k, v in guide.SERVICES.items()}}
 
 
