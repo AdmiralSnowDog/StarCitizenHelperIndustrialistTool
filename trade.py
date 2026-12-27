@@ -12,12 +12,13 @@ import threading
 import time
 import urllib.request
 
+import guide
 import sync
 
 API = os.environ.get("SCHIT_TRADE_API", "https://api.uexcorp.uk/2.0")
-SCHEMA = 1                     # raise when the shape of the file changes
+SCHEMA = 3                     # raise when the shape of the file changes
 PRICES_EVERY = 3600
-PLACES_EVERY = 7 * 24 * 3600   # terminals, distances and ships
+PLACES_EVERY = 7 * 24 * 3600   # terminals, distances, ships, refinery bonuses and the location guide
 TOO_OLD = 30 * 24 * 3600       # a price nobody has confirmed for this long isn't worth flying for
 SHOWN = 50
 STATE = {"error": None}
@@ -38,7 +39,7 @@ def simple(name):
     return re.sub(r"[^a-z0-9]", "", (name or "").lower())
 
 
-def ships():
+def ships(vehicles):
     """UEX has the cargo sizes, the wiki has the quantum speeds (metres a second, with the stock drive)."""
     speeds = {}
     for v in sync.pages("vehicles"):
@@ -46,7 +47,7 @@ def ships():
         if q.get("quantum_speed"):
             speeds[v["uuid"]] = speeds[simple(v["name"])] = (q["quantum_speed"], q.get("quantum_spool_time") or 0)
     found = []
-    for v in fetch("vehicles"):
+    for v in vehicles:
         if v["is_spaceship"] and not v["is_concept"] and (v["scu"] or 0) > 0:
             words = v["name"].split()  # "Caterpillar Pirate Edition" flies like a Caterpillar
             shorter = (speeds.get(simple(" ".join(words[:n]))) for n in range(len(words), 0, -1))
@@ -55,22 +56,48 @@ def ships():
     return sorted(found, key=lambda s: s["name"])
 
 
+def refining(terminals, commodities):
+    """Ores under the name of what they refine into (the wiki's name for them too), and each refinery's bonus for them."""
+    names, by_id, ores = {c["name"]: c for c in commodities}, {c["id"]: c for c in commodities}, []
+    yields = fetch("refineries_yields")
+    listed = {y["id_commodity"] for y in yields}
+    for c in commodities:
+        plain = re.fullmatch(r"(.+) \((?:Ore|Raw)\)", c["name"])
+        if plain and c["is_available_live"] and (c["is_refinable"] or c["id"] in listed):
+            into = by_id.get(c["id_parent"]) or names.get(plain[1]) or names.get(f"Pressurized {plain[1]}")
+            if into:
+                ores.append({"id": c["id"], "name": into["name"], "refined": into["id"]})
+    refineries = []
+    for t in terminals:
+        if t["type"] == "refinery" and t["is_available_live"]:
+            refineries.append({"id": str(t["id"]), "name": t["displayname"] or t["name"], "near": t["orbit_name"], "system": t["star_system_name"], "orbit": t["id_orbit"], "spot": guide.spot(t),
+                               "bonus": {str(y["id_commodity"]): {"value": y["value"], "seen": y["date_modified"]} for y in yields if y["id_terminal"] == t["id"]}})
+    return {"ores": sorted(ores, key=lambda o: o["name"]), "refineries": refineries,
+            "raw_places": {str(t["id"]): {"name": t["displayname"] or t["name"], "system": t["star_system_name"]} for t in terminals if t["is_available_live"]}}
+
+
 def places():
+    listed, commodities, vehicles = fetch("terminals"), fetch("commodities"), fetch("vehicles")
     terminals = {str(t["id"]): {"name": t["displayname"] or t["name"], "system": t["star_system_name"], "orbit": t["id_orbit"],
-                                "near": t["orbit_name"], "system_id": t["id_star_system"]}
-                 for t in fetch("terminals") if t["type"] == "commodity" and t["is_available_live"]}
+                                "near": t["orbit_name"], "spot": guide.spot(t), "system_id": t["id_star_system"]}
+                 for t in listed if t["type"] == "commodity" and t["is_available_live"]}
     gaps = {}
     for system in sorted({t["system_id"] for t in terminals.values()}):
         for d in fetch(f"orbits_distances/id_star_system/{system}"):
             gaps[f"{d['id_orbit_origin']}-{d['id_orbit_destination']}"] = float(d["distance"])
-    return {"terminals": terminals, "gaps": gaps, "ships": ships(),
-            "illegal": [c["id"] for c in fetch("commodities") if c["is_illegal"]], "placed": int(time.time())}
+    return {"terminals": terminals, "gaps": gaps, "ships": ships(vehicles),
+            "illegal": [c["id"] for c in commodities if c["is_illegal"]], **refining(listed, commodities), "guide": guide.download(fetch, listed, vehicles), "placed": int(time.time())}
 
 
 def prices():
     return [{"goods": p["id_commodity"], "name": p["commodity_name"], "at": str(p["id_terminal"]), "buy": p["price_buy"], "sell": p["price_sell"],
              "stock": p["scu_buy"] or (0 if p["status_buy"] == 1 else p["scu_buy_avg"]), "demand": p["scu_sell"] or p["scu_sell_avg"],
              "full": p["status_sell"] == 7, "seen": p["date_modified"]} for p in fetch("commodities_prices_all")]
+
+
+def raw_prices(where):
+    return [{"goods": p["id_commodity"], **where[str(p["id_terminal"])], "sell": p["price_sell"], "seen": p["date_modified"]}
+            for p in fetch("commodities_raw_prices_all") if p["price_sell"] and str(p["id_terminal"]) in where]
 
 
 def load():
@@ -93,7 +120,7 @@ def run(force=False):
             fresh = have if have and not force and now - have["placed"] < PLACES_EVERY else places()
             if force or fresh is not have or now - have["priced"] >= PRICES_EVERY:
                 sync.DATA.mkdir(parents=True, exist_ok=True)
-                new = {**fresh, "prices": prices(), "priced": int(time.time()), "schema": SCHEMA}
+                new = {**fresh, "prices": prices(), "raw": raw_prices(fresh["raw_places"]), "priced": int(time.time()), "schema": SCHEMA}
                 part = sync.DATA / "trade.new"
                 part.write_text(json.dumps(new))
                 os.replace(part, sync.DATA / "trade.json")
@@ -112,7 +139,10 @@ def forever():
 
 def distance(data, a, b):
     """Gm between two terminals: 0 around the same body, None when UEX has no figure."""
-    a, b = data["terminals"][a]["orbit"], data["terminals"][b]["orbit"]
+    return gap(data, data["terminals"][a]["orbit"], data["terminals"][b]["orbit"])
+
+
+def gap(data, a, b):
     return 0 if a == b else data["gaps"].get(f"{a}-{b}", data["gaps"].get(f"{b}-{a}"))
 
 
@@ -156,7 +186,7 @@ def best(data, scu, speed, spool, budget=None, start=None, system=None, legal=Fa
 
 def place(data, uid):
     t = data["terminals"][uid]
-    return {"name": t["name"], "near": t["near"], "system": t["system"]}
+    return {"name": t["name"], "near": t["near"], "system": t["system"], "spot": t.get("spot")}
 
 
 def usual_speed(data):

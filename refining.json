@@ -1,0 +1,30 @@
+{
+  "note": "Hand-kept refining figures. The game never shows the yield percentage, and no API publishes any of this. Station bonuses and prices come from UEX.",
+  "methods_source": {
+    "label": "Stanton Beacon, quotes read in game at ARC-L1, ARC-L4 and Levski",
+    "url": "https://stanton-beacon.com/en/calculadora-refino.html",
+    "measured": "9 to 20 December 2026"
+  },
+  "yield_source": {"label": "Star Citizen Wiki: Refining", "url": "https://starcitizen.tools/Refining"},
+  "methods_note": "yield is the share of raw ore kept before the station's bonus. time is relative to XCR Reaction, and fee to the cheapest methods.",
+  "methods": [
+    {"name": "Dinyx Solventation", "use": "The most profit, when you can leave it running", "yield": 0.45, "time": 96, "fee": 1},
+    {"name": "Ferron Exchange", "use": "All the ore in a third of Dinyx's time, for twice the fee", "yield": 0.45, "time": 32, "fee": 2},
+    {"name": "Pyrometric Chromalysis", "use": "Valuable ore you want back soon", "yield": 0.45, "time": 16, "fee": 6},
+    {"name": "Thermonatic Deposition", "use": "Rarely: Pyrometric is quicker and keeps more", "yield": 0.3825, "time": 24, "fee": 1},
+    {"name": "Electrostarolysis", "use": "Middling ore, middling wait", "yield": 0.3825, "time": 8, "fee": 2},
+    {"name": "Gaskin Process", "use": "A quick turnaround that still keeps a fair share", "yield": 0.3825, "time": 4, "fee": 6},
+    {"name": "Kazen Winnowing", "use": "Cheap ore on a small fee", "yield": 0.315, "time": 6, "fee": 1},
+    {"name": "Cormack Method", "use": "Cheap ore, fast, without the top fee", "yield": 0.315, "time": 2, "fee": 2},
+    {"name": "XCR Reaction", "use": "Only when minutes matter more than ore", "yield": 0.315, "time": 1, "fee": 6}
+  ],
+  "ores_note": "fee is aUEC per raw SCU with Dinyx. quote is [raw SCU, minutes] with Dinyx. kept is how much of the usual yield the ore gives. Only Aluminum was timed at several sizes.",
+  "time_shape": {"ore": "Aluminum", "fixed": 77.9, "per_scu": 8.82},
+  "ores": {
+    "Aluminum": {"fee": 5.29, "quote": [28.15, 325]},
+    "Beryl": {"fee": 46, "quote": [30.02, 219.2]},
+    "Corundum": {"fee": 6.3},
+    "Pressurized Ice": {"fee": 14, "kept": 0.7778},
+    "Torite": {"fee": 6.4, "quote": [4.72, 37.83]}
+  }
+}

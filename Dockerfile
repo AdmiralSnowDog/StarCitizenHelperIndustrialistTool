@@ -4,7 +4,7 @@ FROM python:3.14-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 SCHIT_DATA=/data
 WORKDIR /app
-COPY service.py sync.py routes.py trade.py halo.json ./
+COPY service.py sync.py routes.py trade.py refine.py guide.py halo.json refining.json ./
 COPY web ./web
 
 RUN useradd -r schit && mkdir /data && chown schit /data

@@ -27,6 +27,9 @@ Without Docker: `python3 service.py` (Python 3.9 or newer, nothing to install).
 - **Blueprints**: ingredients, craft time, best mining places for each ingredient, missions that award it, and drop chances.
 - **Missions**: who gives them, rank needed, and every blueprint they can award.
 - **Ores**: where each one is, its share of rocks there, and its scan signature.
+- **Refinery**: what a load of ore yields and earns at every refinery and with every method, with fees and times where they have been measured
+  or you type in a quote. It also suggests a method for your load, and how to set the job up.
+- **Locations**: search by service ("refinery", "ground vehicles") or by place, moon or shop, and see what each location has.
 - **Trade**: the most profitable cargo runs for your ship, cargo space and budget, per run and per hour.
 - **Halo maps**: Aaron Halo (Stanton), Glaciem Ring and Keeger Belt (Nyx), and Akiro Cluster (Pyro).
 - **Looks**: a light mode, and nineteen dark styles: Captain Hober (what new visitors get), Origin, RSI, Anvil, Drake, LCARS, Star Wars, Aliens, Outland, 2001 / 2010, Silent Running, The Matrix, Akira, Robotech, Robotech Genesis, Cowboy Bebop, Blade Runner, Terminator and Battle Beyond the Stars. "Set as default" makes the page always open in that look; without one it opens in the last look used. Both are remembered per browser.
@@ -35,7 +38,9 @@ Without Docker: `python3 service.py` (Python 3.9 or newer, nothing to install).
 
 - [Star Citizen Wiki API](https://api.star-citizen.wiki): blueprints, missions, ores and map coordinates. SCHIT checks for a
   new game version once a day and downloads everything again when there is one, or weekly. "Update now" in the footer forces it.
-- [UEX](https://uexcorp.space): trade prices, stock, distances and cargo sizes, reported by players. Prices refresh hourly.
+- [UEX](https://uexcorp.space): trade prices, stock, distances, cargo sizes, refinery bonuses and what each location has, reported by players. Prices refresh hourly, the rest weekly.
+- [Stanton Beacon](https://stanton-beacon.com/en/calculadora-refino.html): refining yields, fees and times read from quotes in the game (December 2026),
+  in `refining.json`. The yields match the [Star Citizen Wiki](https://starcitizen.tools/Refining). If a patch changes refining, edit that file.
 - [CaptSheppard's survey](https://cstone.space/resources/knowledge-base/65-aaron-halo-detailed-shape-and-density-survey)
   at Cornerstone (game version 3.16.1, 2022): the ten Aaron Halo bands, in `halo.json`. If the belt changes, edit that file.
 
@@ -44,6 +49,8 @@ Without Docker: `python3 service.py` (Python 3.9 or newer, nothing to install).
 - Many blueprints have no mission in the game data. SCHIT says "None known" instead of guessing.
 - Trade earnings are estimates. Most buyers have no reported demand, per-hour figures assume the seller restocks between trips,
   and nothing checks whether your ship can land there or which container sizes it takes.
+- Refining fees are only measured for five ores and times for three. Other ores need a quote from the terminal, and times for other load sizes are
+  rough.
 - There is no published density survey for the Nyx rings, so they have no bands.
 - The API has no coordinates for Akiro Cluster, so it isn't drawn.
 

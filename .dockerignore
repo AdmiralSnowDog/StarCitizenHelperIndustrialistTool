@@ -4,5 +4,8 @@
 !sync.py
 !routes.py
 !trade.py
+!refine.py
+!guide.py
 !halo.json
+!refining.json
 !web/

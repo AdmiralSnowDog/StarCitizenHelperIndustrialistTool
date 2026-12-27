@@ -312,7 +312,7 @@ ol.steps { padding-left: 1.3rem; max-width: 66ch; } ol.steps li { margin-bottom:
   header { position: static; padding: .7rem 1rem; } #find { order: 3; flex-basis: 100%; max-width: none; }
   main { padding: 1.3rem 1rem 2.5rem; } nav { gap: 1rem; } h1 { font-size: 1.7rem; }
 }
-@media (max-width: 520px) { nav { width: 100%; justify-content: space-between; } }
+@media (max-width: 520px) { nav { width: 100%; flex-wrap: wrap; gap: .1rem 1.1rem; } }
 
 /* ---- what makes each dark style more than a palette ---- */
 /* Red lamps overhead. */

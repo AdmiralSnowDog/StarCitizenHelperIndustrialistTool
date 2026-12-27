@@ -15,6 +15,9 @@ python3 -m unittest discover tests  # tests; they never touch the network
 - `routes.py`: where a quantum line crosses a band. Checked against CaptSheppard's published ARC-L1 to CRU-L4 figure.
 - `trade.py`: UEX prices to `data/trade.json`, held in memory, and the route calculator. Separate from `sync.py` because prices
   change hourly. Only about a third of buyers report demand, so an unknown one is shown as unknown, never guessed.
+- `refine.py`: the refinery calculator, using UEX bonuses and prices held by `trade.py`. `refining.json` has the hand-kept yields, fees and times with
+  their sources. UEX only rates methods 1 to 3, and other sites' refining times are made-up tiers. Unmeasured fees and times are shown as unknown.
+- `guide.py`: the location guide, downloaded by `trade.py`. Terminals beat UEX's ticked boxes for refineries and trade; some boxes are wrong.
 - `service.py`: JSON API and static files.
 - `halo.json`: hand-kept survey facts, each with its source. Don't add numbers that have no source.
 - `web/theme.js` picks the look; each one is a `:root[data-theme]` block in `web/style.css`. Its logo is the matching `#logo-…` symbol in
@@ -26,7 +29,7 @@ python3 -m unittest discover tests  # tests; they never touch the network
 RSI's [fan rules](https://support.robertsspaceindustries.com/hc/en-us/articles/360006895793-Star-Citizen-Fankit-and-Fandom-FAQ) require the
 fan site notice and official link in the footer, and list donations among prohibited commercial uses.
 
-A new Python file has to be added to both `Dockerfile` and `.dockerignore`.
+A new Python or root JSON file has to be added to both `Dockerfile` and `.dockerignore`.
 
 The API is volunteer-run: keep `WORKERS` low, and credit it on the page. Non-commercial use only.
 

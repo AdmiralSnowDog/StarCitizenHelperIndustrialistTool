@@ -14,6 +14,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
+import guide
+import refine
 import routes
 import sync
 import trade
@@ -88,6 +90,9 @@ def search(db, q):
                      (terms, kind))
         if found:
             groups.append({"kind": kind, "total": len(found), "items": found[:8]})
+    spots = guide.search(trade.load().get("guide", ()), q["q"])
+    if spots:
+        groups.append({"kind": "location", "total": len(spots), "items": [{"id": p["id"], "title": p["name"], "body": ", ".join([p["kind"], *p["around"][:1], p["system"]])} for p in spots[:8]]})
     return {"groups": groups}
 
 
@@ -182,6 +187,7 @@ def ore(db, uid):
     o = one(db, "ore", uid)
     o["deposits"] = rows(db, "SELECT * FROM deposit WHERE ore = ? ORDER BY main DESC, share_pct DESC, group_pct DESC, place", (uid,))
     o["blueprints"] = db.execute("SELECT count(DISTINCT blueprint) FROM ingredient WHERE name = ?", (o["name"],)).fetchone()[0]
+    o["refinable"] = any(r["name"] == o["name"] for r in trade.load().get("ores", ()))
     return o
 
 
@@ -246,10 +252,61 @@ def halo_routes(db, q):
     return {"from": {"name": q["from"], "at": at(start)}, "band": band, "routes": found}
 
 
-def trade_routes(q):
+def prices():
     data = trade.load()
     if not data:
         raise Problem(503, "Trade prices haven't downloaded yet. Try again in a minute." + (f" ({trade.STATE['error']})" if trade.STATE["error"] else ""))
+    return data
+
+
+def decimal(q, name, default, least=0):
+    if not q.get(name):
+        return default
+    try:
+        value = float(re.sub(r"[,\s]", "", q[name]))
+    except ValueError:
+        value = None
+    if value is None or not least <= value <= 1e9:  # also turns away "nan" and "inf"
+        raise Problem(400, "Use plain numbers: a load of at least 0.01 SCU, and quotes that aren't negative.")
+    return value
+
+
+def locations(q):
+    if q.get("service") and q["service"] not in guide.SERVICES:
+        raise Problem(400, "Pick a service from the list.")
+    found, page = guide.search(prices()["guide"], q.get("q"), q.get("service"), q.get("system")), max(number(q, "page", 0), 0)
+    return {"total": len(found), "page": page, "size": PAGE, "items": [{k: p[k] for k in ("id", "name", "kind", "system", "around", "has", "pads")} for p in found[page * PAGE:(page + 1) * PAGE]],
+            "services": {k: v[0] for k, v in guide.SERVICES.items()}}
+
+
+def location(uid):
+    data = prices()
+    p = next((p for p in data["guide"] if p["id"] == uid), None)
+    if not p:
+        raise Problem(404, "That location isn't in the guide.")
+    at = {s["id"] for s in p["shops"]}
+    goods = [{"name": g["name"], "buy": g["buy"], "sell": g["sell"], "seen": g["seen"]} for g in data["prices"] if g["at"] in at and (g["buy"] or g["sell"])]
+    names = {str(o["id"]): o["name"] for o in data["ores"]}
+    bonuses = [{"ore": names[i], "value": b["value"]} for r in data["refineries"] if r["id"] in at for i, b in r["bonus"].items() if i in names]
+    return {**p, "goods": sorted(goods, key=lambda g: g["name"]), "bonuses": sorted(bonuses, key=lambda b: (-b["value"], b["ore"])), "services": {k: v[0] for k, v in guide.SERVICES.items()}}
+
+
+def refining(q):
+    data = prices()
+    names = [o["name"] for o in data["ores"]]
+    ore = next((o for o in data["ores"] if o["name"] == (q.get("ore") or "Quantainium")), None)
+    method = q.get("method") or refine.SLOWEST["name"]
+    if not ore or method not in refine.METHODS:
+        raise Problem(400, "Pick an ore and a method from the lists.")
+    scu = decimal(q, "scu", 32, 0.01)
+    found = refine.compare(data, ore, scu, method, q.get("system"), decimal(q, "fee", None), decimal(q, "minutes", None))
+    return {"ore": ore["name"], "scu": scu, "method": method, "ores": names, "priced": data["priced"], "error": trade.STATE["error"], **found,
+            "sources": [refine.FACTS["methods_source"], refine.FACTS["yield_source"]], "timed": [n for n, o in refine.FACTS["ores"].items() if "quote" in o],
+            "charged": [n for n, o in refine.FACTS["ores"].items() if "fee" in o]}
+
+
+def trade_routes(q):
+    data = prices()
     ship = next((s for s in data["ships"] if str(s["id"]) == q.get("ship")), None)
     if q.get("ship") and not ship:
         raise Problem(400, "That ship isn't in the list.")
@@ -280,6 +337,12 @@ def answer(path, q):
         return {"ok": True}
     if parts == ["trade"]:
         return trade_routes(q)
+    if parts == ["refine"]:
+        return refining(q)
+    if parts == ["locations"]:
+        return locations(q)
+    if len(parts) == 2 and parts[0] == "location":
+        return location(parts[1])
     if not sync.DB.exists():
         if parts == ["status"]:
             return {"sync": sync.STATE, "meta": {}, "counts": {}, "types": [], "ingredients": [], "scopes": []}

@@ -75,11 +75,13 @@ async function home(args) {
         card("Blueprints", c.blueprint && `${num(c.blueprint)} recipes`, [["#/blueprints?source=mission", "Awarded by missions"], ["#/blueprints?source=default", "Unlocked from the start"], ["#/blueprints?type=Weapon+Mining", "Mining lasers"]]),
         card("Ores", c.ore && `${num(c.ore)} minable materials`, [["#/ores", "All ores and scan signatures"], ["#/place/Aaron%20Halo", "What the Aaron Halo holds"]]),
         card("Trade", "Routes and earnings", [["#/trade", "Best profit per hour"], ["#/trade?sort=run", "Best profit per run"], ["#/trade?legal=1", "Legal goods only"]]),
+        card("Refinery", "Yield, time and profit by station", [["#/refine", "Quantainium"], ["#/refine?ore=Gold", "Gold"], ["#/refine?ore=Taranite", "Taranite"]]),
+        card("Locations", "What each place has", [["#/locations?service=refinery", "Refineries"], ["#/locations?service=ground_buy", "Ground vehicles for sale"], ["#/locations?service=trade", "Trade terminals"]]),
         card("Halo maps", "Density bands and quantum exits", [["#/maps/aaron-halo", "Aaron Halo, Stanton"], ["#/maps/glaciem-ring", "Glaciem Ring, Nyx"], ["#/maps/keeger-belt", "Keeger Belt, Nyx"]])));
   }
   const { groups } = await api("search", { q });
-  const names = { ore: "Ores", place: "Mining places", blueprint: "Blueprints", mission: "Missions" };
-  const more = { blueprint: "blueprints", mission: "missions" };
+  const names = { ore: "Ores", place: "Mining places", blueprint: "Blueprints", mission: "Missions", location: "Locations" };
+  const more = { blueprint: "blueprints", mission: "missions", location: "locations" };
   return h("div", {}, h("h1", {}, `Results for “${q}”`),
     groups.length ? h("div", { class: "results" }, groups.map((g) => h("section", {}, h("h3", {}, names[g.kind]),
       h("ul", {}, g.items.map((i) => h("li", {}, h("a", { href: `#/${g.kind}/${encodeURIComponent(i.id)}` }, i.title, h("span", {}, i.body))))),
@@ -90,8 +92,10 @@ async function home(args) {
 const card = (title, note, links) => h("section", {}, h("h2", {}, title), note && h("p", { class: "soft small" }, note),
   h("ul", {}, links.map(([href, text]) => h("li", {}, h("a", { href }, text)))));
 
-function filters(route, args, fields) {
+/* resets: {field: [others to clear when it changes]} */
+function filters(route, args, fields, resets = {}) {
   const go = (changes) => {
+    for (const key of Object.keys(changes)) for (const other of resets[key] || []) changes[other] = "";
     const next = Object.fromEntries(Object.entries({ ...args, page: "", ...changes }).filter(([, v]) => v));
     location.hash = `#/${route}${Object.keys(next).length ? `?${new URLSearchParams(next)}` : ""}`;
   };
@@ -211,7 +215,7 @@ async function ore(id) {
   const where = (d) => h("span", {}, link("place", d.place, d.place), d.sites > 1 ? ` (${d.sites} sites)` : "");
   return h("div", {}, h("h1", {}, o.name), h("p", { class: "soft" }, o.description),
     h("dl", { class: "facts" }, fact("Rarity", cap(o.tier)), fact("Mine by", o.methods), fact("Instability", o.instability != null && num(o.instability)), fact("Resistance", o.resistance != null && pct(o.resistance * 100)),
-      fact("Used in", o.blueprints ? h("a", { href: `#/blueprints?ingredient=${encodeURIComponent(o.name)}` }, plural(o.blueprints, "blueprint")) : "No blueprints"), fact("Source data", outside(o.url, "Star Citizen Wiki"))),
+      fact("Used in", o.blueprints ? h("a", { href: `#/blueprints?ingredient=${encodeURIComponent(o.name)}` }, plural(o.blueprints, "blueprint")) : "No blueprints"), o.refinable && fact("Refining", h("a", { href: `#/refine?ore=${encodeURIComponent(o.name)}` }, "Compare refineries")), fact("Source data", outside(o.url, "Star Citizen Wiki"))),
     h("h2", {}, "Where to mine it"),
     own.length ? table([
       ["Place", where], ["System", (d) => d.system], ["Around", (d) => d.parent || ""], ["Mine by", (d) => d.method],
@@ -244,7 +248,7 @@ function ago(seconds) {
 
 async function trade(args) {
   const t = await api("trade", args);
-  const stop = (s) => h("span", {}, s.name, h("span", { class: "soft small under" }, `${num(s.price)} each, ${s.near === s.name ? s.system : `${s.near}, ${s.system}`}`));
+  const stop = (s) => h("span", {}, spot(s), h("span", { class: "soft small under" }, `${num(s.price)} each, ${s.near === s.name ? s.system : `${s.near}, ${s.system}`}`));
   const why = { ship: "Ship is full", stock: "All they stock", demand: "All they'll take", budget: "All you can afford" };
   return h("div", {}, h("h1", {}, "Trade routes and earnings"),
     filters("trade", args, [
@@ -267,9 +271,111 @@ async function trade(args) {
       h("p", {}, "It doesn't check whether your ship can land there or which container sizes it takes.")));
 }
 
+const spot = (s) => (s.spot ? link("location", s.spot, s.name) : s.name);
+const ties = (rows) => rows.filter((s) => s.profit === rows[0].profit && s.scu === rows[0].scu).length - 1;
+const signed = (n) => (n > 0 ? `+${n}%` : n < 0 ? `\u2212${-n}%` : "0%");
+const listed = (names) => names.slice(0, -1).join(", ") + (names.length > 1 ? " and " : "") + names.at(-1);
+const roughly = (minutes) => time(Math.max(60, Math.round(minutes) * 60));
+
+/* What the choice of method means for this load, then what holds for any job. */
+function advice(r) {
+  const [dinyx, , pyro] = r.methods, xcr = r.methods.at(-1), name = (m) => h("strong", {}, m.name);
+  const wait = (m) => (m.minutes == null ? "" : ` in about ${roughly(m.minutes)}`);
+  const extra = pyro.fee == null ? "six times the fee" : `${num(pyro.fee - dinyx.fee)} aUEC more in fees`;
+  const lost = dinyx.sale && xcr.sale ? `, worth ${num(dinyx.sale.value - xcr.sale.value)} aUEC` : "";
+  return [h("h2", {}, "Which method to pick"), h("ul", {},
+    h("li", {}, "Can leave it: ", name(dinyx), `. It keeps the most ore for the lowest fee${wait(dinyx)}.`),
+    h("li", {}, "Want it soon: ", name(pyro), `. You get the same ore in a sixth of the time${pyro.minutes == null ? "" : ` (about ${roughly(pyro.minutes)})`}, for ${extra}.`),
+    h("li", {}, "In a real hurry: ", name(xcr), `. It's the fastest${wait(xcr)}, but you give up ${num(+(dinyx.scu - xcr.scu).toFixed(2))} SCU${lost}.`)),
+  h("h2", {}, "Setting up the job"), h("ul", {},
+    h("li", {}, "Put everything in one order. Each order has a fixed wait built in, so one big one finishes sooner than several small ones. Mixing ores doesn't change the yield or the fee."),
+    h("li", {}, "With a mixed load, go where your most valuable ore gets the best bonus."),
+    h("li", {}, "Get a quote for two or three methods before you confirm, and go by its time. The game's speed labels mislead: “slightly slow” Kazen Winnowing beats “moderate” Electrostarolysis."),
+    h("li", {}, "Don't avoid a busy station. A full one gave the same fee and time."),
+    h("li", {}, "Jobs run in real time while you're logged out, so start long ones before you log off."),
+    h("li", {}, "Collect at the same station. The ore comes in 4 SCU boxes plus smaller ones for the remainder, so bring a ship with room for them."))];
+}
+
+async function refine(args) {
+  const r = await api("refine", args), { job } = r, best = r.stations[0];
+  const feeKnown = job.fee != null, timeKnown = job.minutes != null, profit = feeKnown ? "Profit" : "Sale, before the fee";
+  const from = { quote: "from your quote", estimate: "estimated" };
+  const scu = (n) => `${num(n)} SCU`;
+  const sold = (s) => (s ? h("span", {}, spot(s), h("span", { class: "soft small under" }, `${num(s.price)} each, ${s.system}${s.distance ? `, ${num(Math.round(s.distance))} Gm away` : ""}`),
+    s.short && h("span", { class: "warn small under" }, `They'll take ${scu(s.scu)}`)) : "No recent buyer");
+  const money = (x) => (x.profit == null ? "Unknown" : h("strong", {}, num(x.profit)));
+  return h("div", {}, h("h1", {}, "Refinery calculator"),
+    filters("refine", args, [
+      ["ore", "Ore", r.ores.map((o) => [o === "Quantainium" ? "" : o, o])], ["scu", "Raw ore, SCU"],
+      ["method", "Method", r.methods.map((m, i) => [i ? m.name : "", m.name])], ["system", "Refine in", any(["Stanton", "Pyro", "Nyx"])],
+      ["minutes", "Dinyx quote: minutes"], ["fee", "Dinyx quote: fee, aUEC"]], { ore: ["minutes", "fee"], scu: ["minutes", "fee"] }),
+    r.error && h("p", { class: "warn" }, `The last price update failed, so these are from ${new Date(r.priced * 1000).toLocaleString()}.`),
+    best && h("p", {}, `Best for ${scu(r.scu)} of raw ${r.ore}: `, h("strong", {}, `${best.name}, ${best.system}`), `. You get ${scu(best.scu)} back`,
+      best.sale ? `, worth ${num(best.sale.value)} aUEC at ${best.sale.name}.` : ". Nobody has reported a buyer for it in the last 30 days.",
+      ties(r.stations) > 0 && ` ${plural(ties(r.stations), "other station")} would do as well; the shortest haul to the buyer is first.`),
+    h("p", { class: "soft" }, `${r.method}: `,
+      timeKnown ? `about ${roughly(job.minutes)} (${from[job.minutes_from]})` : "time not measured for this ore", ", ",
+      feeKnown ? `fee about ${num(job.fee)} aUEC (${from[job.fee_from]}). ` : "fee not measured for this ore. ",
+      (!feeKnown || !timeKnown) && "Get a Dinyx Solventation quote at any refinery terminal and enter it above to fill in the rest."),
+    r.raw && h("p", { class: "soft" }, `Sold raw at ${r.raw.name}, ${r.raw.system}, the load would fetch ${num(r.raw.value)} aUEC.`),
+    h("h2", {}, "Stations"),
+    r.stations.length > 0 && table([
+      ["Refinery", (s) => h("span", {}, spot(s), h("span", { class: "soft small under" }, s.near === s.name ? s.system : `${s.near}, ${s.system}`))],
+      ["Bonus", (s) => (s.bonus == null ? h("span", { class: "soft" }, "None reported") : h("span", { class: s.bonus > 0 ? "good" : s.bonus < 0 ? "warn" : null }, signed(s.bonus))), 1],
+      ["You get", (s) => scu(s.scu), 1], ["Best buyer", (s) => sold(s.sale)], [profit, money, 1],
+      ["Bonus seen", (s) => (s.seen ? `${ago(s.seen)} ago` : "")],
+    ], r.stations),
+    best && [h("h2", {}, `Methods at ${best.name}`),
+      table([
+        ["Method", (m) => (m.name === r.method ? h("strong", {}, m.name) : m.name)], ["Base yield", (m) => `${+(m.yield * 100).toFixed(2)}%`, 1], ["You get", (m) => scu(m.scu), 1],
+        ["Time", (m) => (m.minutes == null ? (m.times === 1 ? "Fastest" : `${m.times}× the fastest`) : roughly(m.minutes)), 1],
+        ["Fee", (m) => (m.fee == null ? (m.fees === 1 ? "Cheapest" : `${m.fees}× the cheapest`) : num(m.fee)), 1], [profit, money, 1], ["Good for", (m) => m.use],
+      ], r.methods), advice(r)],
+    h("details", {}, h("summary", {}, "How this is worked out"),
+      h("p", {}, "What you get back is the raw amount × the method's base yield × the station's bonus. The base yields agree in two places: the ", outside(r.sources[1].url, "Star Citizen Wiki"), " and ",
+        outside(r.sources[0].url, "Stanton Beacon"), `, who read real quotes in the game (${r.sources[0].measured}). `,
+        r.yield_measured ? `${r.ore} was one of the ores they measured.` : `${r.ore} wasn't one of the ores they measured, so check the terminal's quote. One ore they did measure, Pressurized Ice, gave less than the others.`),
+      h("p", {}, `Fees were measured for ${listed(r.charged)}, and times for ${listed(r.timed)}. Times for other load sizes are scaled from Aluminum, the only one timed at several sizes, so treat them as rough. Every order has a fixed part, so one big order is quicker than several small ones. How busy the station is made no difference.`),
+      h("p", {}, "The buyer is the best price in the refinery's own system, or anywhere if nobody there buys it. Bonuses and prices are reported by players to UEX. Where nobody has reported a bonus, it counts as 0%. Hauling time and fuel aren't included.")));
+}
+
+const around = (p) => [...new Set([...p.around, p.system])].join(", ");
+
+async function locations(args) {
+  const data = await api("locations", args);
+  return h("div", {}, h("h1", {}, "Locations"),
+    filters("locations", args, [["q", "Place, moon, shop or service"], ["service", "Has", [["", "Anything"], ...Object.entries(data.services)]], ["system", "System", any(["Stanton", "Pyro", "Nyx"])]]),
+    h("p", { class: "soft" }, plural(data.total, "location")),
+    data.items.length ? table([
+      ["Location", (p) => h("span", {}, link("location", p.id, p.name), h("span", { class: "soft small under" }, `${p.kind}, ${around(p)}`))],
+      ["Has", (p) => p.has.map((s) => data.services[s]).join(", ") || "Nothing reported"],
+    ], data.items) : h("p", {}, "Nothing matches. Try fewer words, or part of the name."), pager("locations", args, data));
+}
+
+async function location_(id) {
+  const p = await api(`location/${encodeURIComponent(id)}`);
+  const vehicles = (ground) => {
+    const rows = {};
+    for (const v of p.vehicles.filter((v) => v.ground === ground)) (rows[v.name] ||= { name: v.name })[v.how] ??= v.price;
+    return Object.values(rows);
+  };
+  const cars = [["Name", (v) => v.name], ["Buy, aUEC", (v) => (v.buy ? num(v.buy) : ""), 1], ["Rent for a day, aUEC", (v) => (v.rent ? num(v.rent) : ""), 1]];
+  const lots = (title, rows) => rows.length > 0 && [h("h2", {}, title), table(cars, rows)];
+  return h("div", {}, h("h1", {}, p.name),
+    h("dl", { class: "facts" }, fact("Kind", p.kind), fact("Where", around(p)), fact("Landing pads", p.pads.join(", ")), fact("Armistice zone", p.armistice ? "Yes" : "Not reported"),
+      fact("Last updated", p.seen ? `${ago(p.seen)} ago` : null)),
+    h("h2", {}, "What it has"),
+    p.has.length ? h("ul", {}, p.has.map((s) => h("li", {}, p.services[s]))) : h("p", {}, "Nobody has reported any services here."),
+    p.bonuses.length > 0 && [h("h2", {}, "Refinery bonuses"), table([["Ore", (b) => h("a", { href: `#/refine?ore=${encodeURIComponent(b.ore)}` }, b.ore)], ["Bonus", (b) => signed(b.value), 1]], p.bonuses)],
+    lots("Ground vehicles", vehicles(true)), lots("Ships", vehicles(false)),
+    p.goods.length > 0 && [h("h2", {}, "Trade goods"), table([["Goods", (g) => g.name], ["You buy at", (g) => (g.buy ? num(g.buy) : ""), 1], ["You sell at", (g) => (g.sell ? num(g.sell) : ""), 1], ["Price seen", (g) => `${ago(g.seen)} ago`]], p.goods)],
+    p.shops.length > 0 && [h("h2", {}, "Shops and terminals"), h("ul", {}, p.shops.map((s) => h("li", {}, s.name)))],
+    h("p", { class: "small soft" }, "Reported by players to UEX, so something missing here may just not have been reported."));
+}
+
 /* ---- routing ---- */
 
-const PAGES = { "": home, search: home, blueprints, blueprint, missions, mission, ores, ore, place, trade, maps: showMaps };
+const PAGES = { "": home, search: home, blueprints, blueprint, missions, mission, ores, ore, place, trade, refine, locations, location: location_, maps: showMaps };
 
 function where() {
   const [path, query] = location.hash.replace(/^#\/?/, "").split("?");
@@ -280,7 +386,7 @@ function where() {
 async function show() {
   const mine = ++turn, { page, id, args } = where();
   const focus = document.activeElement?.id, at = document.activeElement?.selectionStart;
-  const section = { blueprint: "blueprints", mission: "missions", ore: "ores", place: "ores" }[page] || page;
+  const section = { blueprint: "blueprints", mission: "missions", ore: "ores", place: "ores", location: "locations" }[page] || page;
   document.querySelectorAll("nav a").forEach((a) => (a.getAttribute("href") === `#/${section}` ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
   if (page !== "search" && document.activeElement !== box) box.value = "";
   if (page === "search" && document.activeElement !== box) box.value = args.q || "";
@@ -327,7 +433,7 @@ async function status() {
     h("p", {}, meta.version ? `Game version ${meta.version}, downloaded ${new Date(meta.synced * 1000).toLocaleDateString()}. ` : "",
       h("button", { disabled: sync.running, onclick: async (e) => { e.target.disabled = true; await fetch("/api/sync", { method: "POST", headers: { "X-SCHIT": "1" } }); setTimeout(status, 500); } }, "Update now")),
     h("p", {}, `SCHIT is the ${NAME}.`),
-    h("p", {}, "Data from the ", outside("https://api.star-citizen.wiki", "Star Citizen Wiki API"), ". Trade prices from ", outside("https://uexcorp.space", "UEX"), ". Belt survey by CaptSheppard at ",
+    h("p", {}, "Data from the ", outside("https://api.star-citizen.wiki", "Star Citizen Wiki API"), ". Trade prices and refinery bonuses from ", outside("https://uexcorp.space", "UEX"), ". Refining quotes measured by ", outside("https://stanton-beacon.com/en/calculadora-refino.html", "Stanton Beacon"), ". Belt survey by CaptSheppard at ",
       outside("https://cstone.space/resources/knowledge-base/65-aaron-halo-detailed-shape-and-density-survey", "Cornerstone"),
       "."),
     // The wording RSI's fan site rules ask for, with the link they require. Keep it as easy to see as the rest.

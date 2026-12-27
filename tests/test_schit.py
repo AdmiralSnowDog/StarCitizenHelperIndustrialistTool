@@ -11,6 +11,8 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
+import guide
+import refine
 import routes
 import service
 import sync
@@ -124,7 +126,10 @@ def market(*prices):
     stop = lambda name, orbit, system="Stanton": {"name": name, "near": name, "system": system, "orbit": orbit}
     return {"terminals": {"a": stop("A", 1), "b": stop("B", 2), "c": stop("C", 3, "Pyro"), "d": stop("D", 1)}, "gaps": {"1-2": 60.0},
             "ships": [{"id": 7, "name": "Hauler", "scu": 100, "speed": 200e6, "spool": 0}, {"id": 8, "name": "Odd", "scu": 5, "speed": None, "spool": None}],
-            "illegal": [9], "prices": list(prices), "priced": NOW, "placed": NOW, "schema": trade.SCHEMA}
+            "illegal": [9], "prices": list(prices), "raw": [{"goods": 50, "name": "Raw desk", "system": "Stanton", "sell": 3, "seen": NOW}],
+            "ores": [{"id": 50, "name": "Beryl", "refined": 1}, {"id": 60, "name": "Gold", "refined": 2}],
+            "refineries": [{"id": "r1", "name": "R1", "near": "R1", "system": "Stanton", "orbit": 1, "bonus": {"50": {"value": 8, "seen": NOW}}},
+                           {"id": "r2", "name": "R2", "near": "R2", "system": "Pyro", "orbit": 3, "bonus": {"50": {"value": -4, "seen": NOW}}}], "priced": NOW, "placed": NOW, "guide": [], "schema": trade.SCHEMA}
 
 
 class Trade(unittest.TestCase):
@@ -173,11 +178,14 @@ class Trade(unittest.TestCase):
                     ask(**bad)
 
     def test_download(self):
-        t = lambda i, live=1: {"id": i, "type": "commodity", "is_available_live": live, "displayname": f"T{i}", "name": "", "star_system_name": "Stanton", "id_star_system": 68, "id_orbit": i, "orbit_name": "O"}
-        ship = lambda name, **kw: {"id": 1, "uuid": "none", "name": name, "name_full": f"Drake {name}", "scu": 46, "is_spaceship": 1, "is_concept": 0, **kw}
+        t = lambda i, live=1: {"id": i, "type": "commodity", "is_available_live": live, "displayname": f"T{i}", "name": "", "star_system_name": "Stanton", "id_star_system": 68, "id_orbit": i, "orbit_name": "O", "is_player_owned": 1}
+        ship = lambda name, **kw: {"id": 1, "uuid": "none", "name": name, "name_full": f"Drake {name}", "scu": 46, "is_spaceship": 1, "is_ground_vehicle": 0, "is_concept": 0, **kw}
         raw = {"id_commodity": 1, "commodity_name": "Iron", "price_buy": 5, "price_sell": 0, "scu_buy": 0, "scu_buy_avg": 7, "scu_sell": 0, "scu_sell_avg": 0, "status_sell": 0, "date_modified": NOW}
         answers = {"terminals": [t(1), t(2, 0)], "orbits_distances/id_star_system/68": [{"id_orbit_origin": 1, "id_orbit_destination": 2, "distance": "42"}],
-                   "vehicles": [ship("Cutlass Black Pirate Edition"), ship("Dream", is_concept=1)], "commodities": [{"id": 4, "is_illegal": 1}, {"id": 1, "is_illegal": 0}],
+                   "vehicles": [ship("Cutlass Black Pirate Edition"), ship("Dream", is_concept=1)], "commodities": [{"id": i, "is_illegal": i == 4, "name": f"G{i}", "id_parent": 0, "is_available_live": 1, "is_refinable": 0} for i in (4, 1)],
+                   **{path: [] for path in ("space_stations", "cities", "outposts", "poi", "vehicles_purchases_prices_all", "vehicles_rentals_prices_all")},
+                   "refineries_yields": [{"id_commodity": 1, "id_terminal": 1, "value": 1, "date_modified": NOW}],
+                   "commodities_raw_prices_all": [{"id_commodity": 1, "id_terminal": 1, "price_sell": 5, "date_modified": NOW}],
                    "commodities_prices_all": [{**raw, "id_terminal": 1, "status_buy": 1}, {**raw, "id_terminal": 2, "status_buy": 4}]}
         with tempfile.TemporaryDirectory() as d, mock.patch.object(sync, "DATA", Path(d)), mock.patch.object(trade, "_data", {}), \
                 mock.patch.object(sync, "pages", return_value=[{"uuid": "x", "name": "Cutlass Black", "quantum": {"quantum_speed": 3e8, "quantum_spool_time": 5}}]), \
@@ -195,6 +203,100 @@ class Trade(unittest.TestCase):
             self.assertIn("down", trade.STATE["error"])
             self.assertEqual(trade.load(), got, "a failed update keeps the prices")
         trade.STATE["error"] = None
+
+
+class Refine(unittest.TestCase):
+    def compare(self, *prices, ore=0, scu=100, method="Dinyx Solventation", **kw):
+        data = market(*prices)
+        return refine.compare(data, data["ores"][ore], scu, method, now=NOW, **kw)
+
+    def test_yields_match_quotes_read_in_the_game(self):
+        dinyx, xcr = refine.METHODS["Dinyx Solventation"], refine.METHODS["XCR Reaction"]
+        self.assertEqual(refine.refined("Beryl", 26.28, dinyx, 8), 12.77)
+        self.assertEqual((refine.refined("Pressurized Ice", 2.07, dinyx, 10), refine.refined("Pressurized Ice", 2.07, xcr, 10)), (0.79, 0.55))
+
+    def test_fees_and_times_match_quotes_read_in_the_game(self):
+        beryl = refine.with_method(refine.job("Beryl", 30.02), refine.METHODS["XCR Reaction"])
+        self.assertAlmostEqual(beryl["minutes"] * 60, 137, delta=1)
+        self.assertAlmostEqual(refine.job("Beryl", 30.02)["fee"], 1381, delta=1)
+        for load, minutes in ((1.89, 94), (26.26, 309), (28.15, 325)):
+            self.assertAlmostEqual(refine.job("Aluminum", load)["minutes"], minutes, delta=2)
+
+    def test_stations_are_ranked_by_profit(self):
+        got = self.compare(price(1, "a", sell=10), price(1, "b", sell=20), price(1, "c", sell=30))
+        self.assertEqual([(s["name"], s["scu"], s["sale"]["name"]) for s in got["stations"]], [("R2", 43.2, "C"), ("R1", 48.6, "B")])
+        self.assertEqual(got["stations"][1]["profit"], 48.6 * 20 - 4600)
+        self.assertEqual((got["raw"]["value"], len(got["methods"])), (300, 9))
+        self.assertEqual([s["name"] for s in self.compare(system="Stanton")["stations"]], ["R1"])
+
+    def test_a_tie_goes_to_the_shorter_haul(self):
+        data = market(price(2, "b", sell=10))
+        data["refineries"] = [{"id": n, "name": n, "near": n, "system": "Stanton", "orbit": orbit, "bonus": {}} for n, orbit in (("far", 1), ("here", 2))]
+        self.assertEqual([s["name"] for s in refine.compare(data, data["ores"][1], 10, "XCR Reaction", now=NOW)["stations"]], ["here", "far"])
+
+    def test_buyers(self):
+        sale = lambda *p: self.compare(*p, system="Stanton")["stations"][0]["sale"]
+        self.assertEqual(sale(price(1, "c", sell=30))["name"], "C", "another system when nobody here buys it")
+        self.assertEqual(sale(price(1, "a", sell=20), price(1, "b", sell=30, demand=1))["name"], "A", "a buyer who takes only one is worth less")
+        self.assertIsNone(sale(price(1, "a", sell=20, full=True), price(1, "b", sell=20, seen=NOW - trade.TOO_OLD - 1), price(1, "d", buy=5)))
+
+    def test_unmeasured_ores_need_a_quote(self):
+        got = self.compare(price(2, "a", sell=10), ore=1)
+        self.assertEqual(got["job"], {"fee": None, "minutes": None, "fee_from": None, "minutes_from": None})
+        self.assertEqual((got["stations"][0]["bonus"], got["stations"][0]["profit"]), (None, 450))
+        got = self.compare(price(2, "a", sell=10), ore=1, method="XCR Reaction", quoted_fee=100, quoted_minutes=96)
+        self.assertEqual((got["job"]["fee"], got["job"]["minutes"], got["job"]["fee_from"]), (600, 1, "quote"))
+
+    def test_the_page_address(self):
+        ask = lambda **q: service.answer("/api/refine", {"ore": "Beryl", **q})
+        with mock.patch.object(trade, "_data", market(price(1, "a", sell=10, seen=2e9))):
+            self.assertEqual((ask()["scu"], ask(scu="1,000.5")["scu"], ask()["method"]), (32, 1000.5, "Dinyx Solventation"))
+            for bad in ({"ore": "Cheese"}, {"method": "Magic"}, {"scu": "0"}, {"scu": "x"}, {"scu": "nan"}, {"scu": "inf"}, {"fee": "-1"}):
+                with self.assertRaises(service.Problem, msg=bad):
+                    ask(**bad)
+
+    def test_download(self):
+        ore = lambda i, name, parent=0, refinable=1: {"id": i, "name": name, "id_parent": parent, "is_refinable": refinable, "is_available_live": 1}
+        goods = [ore(1, "Iron", refinable=0), ore(2, "Iron (Ore)", 1), ore(3, "Pressurized Ice", refinable=0), ore(4, "Ice (Raw)", refinable=0), ore(5, "Odd (Ore)"), ore(6, "Tin", refinable=0), ore(7, "Tin (Ore)", 6, 0)]
+        stops = [{"id": 9, "type": "refinery", "is_available_live": 1, "displayname": "R", "name": "", "orbit_name": "O", "star_system_name": "Nyx", "id_orbit": 3}]
+        with mock.patch.object(trade, "fetch", return_value=[{"id_commodity": 4, "id_terminal": 9, "value": 10, "date_modified": NOW}]):
+            got = trade.refining(stops, goods)
+        self.assertEqual([(o["name"], o["refined"]) for o in got["ores"]], [("Iron", 1), ("Pressurized Ice", 3)])
+        self.assertEqual(got["refineries"][0]["bonus"], {"4": {"value": 10, "seen": NOW}})
+
+
+class Guide(unittest.TestCase):
+    def setUp(self):
+        boxes = {b: 0 for pair in guide.TICKED.values() for b in pair if b}
+        place = lambda i, name, **kw: {**boxes, "id": i, "name": name, "star_system_name": "Nyx", "orbit_name": "Delamar", "pad_types": "S,M", "is_available_live": 1,
+                                       "is_visible": 1, "is_armistice": 1, "date_modified": NOW, **kw}
+        stop = lambda i, kind, name, **kw: {**boxes, "id": i, "type": kind, "name": name, "is_available_live": 1, "is_player_owned": 0, "date_modified": NOW, **kw}
+        lists = {"space_stations": [place(1, "Theta", has_refinery=1, has_repair=1), place(2, "Gone", is_available_live=0)], "cities": [place(1, "Levski")], "outposts": [],
+                 "poi": [place(1, "Cave"), place(2, "Diner", has_food=1)],
+                 "vehicles_purchases_prices_all": [{"id_vehicle": 5, "id_terminal": 11, "price_buy": 900, "vehicle_name": "Cyclone", "date_modified": NOW}],
+                 "vehicles_rentals_prices_all": [{"id_vehicle": 6, "id_terminal": 11, "price_rent": 70, "vehicle_name": "Aurora", "date_modified": NOW}]}
+        stops = [stop(10, "refinery", "Refinement Center - Levski", id_city=1), stop(11, "vehicle_buy", "Teach's - Levski", id_city=1), stop(12, "commodity", "Closed", id_city=1, is_available_live=0)]
+        self.places = guide.download(lists.__getitem__, stops, [{"id": 5, "is_ground_vehicle": 1}, {"id": 6, "is_ground_vehicle": 0}])
+
+    def test_what_a_place_has(self):
+        self.assertEqual({p["id"]: p["has"] for p in self.places}, {"p2": ["food"], "c1": ["refinery", "ship_rent", "ground_buy"], "s1": ["repair"]}, "a ticked box isn't a refinery")
+        levski = self.places[1]
+        self.assertEqual(([s["name"] for s in levski["shops"]], levski["pads"], levski["around"]), (["Refinement Center", "Teach's"], ["S", "M"], ["Delamar"]))
+
+    def test_search_by_service_or_place(self):
+        names = lambda **kw: [p["name"] for p in guide.search(self.places, **kw)]
+        for text, found in (("refinery", ["Levski"]), ("ground vehicles", ["Levski"]), ("LEV", ["Levski"]), ("teach", ["Levski"]), ("delamar repair", ["Theta"]), ("delamar", ["Levski", "Diner", "Theta"]), ("vski", [])):
+            self.assertEqual(names(text=text), found, text)
+        self.assertEqual((names(service="food"), names(system="Pyro")), (["Diner"], []))
+
+    def test_the_page_addresses(self):
+        data = {**market(price(1, "11", buy=5, seen=2e9), price(1, "a", buy=6, seen=2e9)), "guide": self.places}
+        with mock.patch.object(trade, "_data", data):
+            self.assertEqual(service.answer("/api/locations", {"service": "refinery"})["total"], 1)
+            self.assertEqual([g["buy"] for g in service.answer("/api/location/c1", {})["goods"]], [5])
+            for path, q in (("/api/location/c9", {}), ("/api/locations", {"service": "magic"})):
+                with self.assertRaises(service.Problem):
+                    service.answer(path, q)
 
 
 class Text(unittest.TestCase):
