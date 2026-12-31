@@ -216,7 +216,8 @@ class Game:
     def forget(self):
         self.now, self.heard, self.contract, self.revision, self.flown, self.sequence = None, 0, None, None, None, None
         self.session = None
-        self.reached = (None, 0)  # how far along the loaded trade route is, by when it was loaded
+        self.left = None  # the last place we could name, for planning while in open space
+        self.runs = {}  # how far along each loaded trade route is, by its id
 
     def count(self, now, at):
         """Every move of the balance this session, and how long was spent playing. Only ever in memory."""

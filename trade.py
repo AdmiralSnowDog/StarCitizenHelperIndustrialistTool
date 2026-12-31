@@ -16,7 +16,7 @@ import guide
 import sync
 
 API = os.environ.get("SCHIT_TRADE_API", "https://api.uexcorp.uk/2.0")
-SCHEMA = 7                     # raise when the shape of the file changes
+SCHEMA = 8                     # raise when the shape of the file changes
 PRICES_EVERY = 3600
 PLACES_EVERY = 7 * 24 * 3600   # terminals, distances, ships, refinery bonuses and the location guide
 TOO_OLD = 30 * 24 * 3600       # a price nobody has confirmed for this long isn't worth flying for
@@ -115,7 +115,7 @@ def places():
     for t in terminals.values():
         t["kind"] = kind_of(known.get(t["spot"]))
     return {"terminals": terminals, "gaps": gaps, "ships": ships(vehicles, wiki), "craft": craft(vehicles, wiki, spots),
-            "illegal": [c["id"] for c in commodities if c["is_illegal"]], **refining(listed, commodities), "guide": spots, "placed": int(time.time())}
+            "illegal": [c["id"] for c in commodities if c["is_illegal"]], "types": {str(c["id"]): c["kind"].capitalize() for c in commodities if c.get("kind")}, **refining(listed, commodities), "guide": spots, "placed": int(time.time())}
 
 
 def prices():
@@ -175,6 +175,21 @@ def gap(data, a, b):
     return 0 if a == b else data["gaps"].get(f"{a}-{b}", data["gaps"].get(f"{b}-{a}"))
 
 
+def cargo(data, text):
+    """The goods a search means: one by its full name, a whole type as "Type: Metal", or else any whose name or type has the text in it."""
+    names, types = {p["goods"]: p["name"] for p in data["prices"]}, data.get("types", {})
+    kind = re.match(r"\s*type:(.*)", text, re.I)
+    if kind:
+        return {g for g in names if simple(types.get(str(g))) == simple(kind[1])}
+    said = simple(text)
+    return {g for g, n in names.items() if simple(n) == said} or {g for g, n in names.items() if said and (said in simple(n) or said in simple(types.get(str(g))))}
+
+
+def searchable(data):
+    goods = {p["goods"]: p["name"] for p in data["prices"]}
+    return sorted(set(goods.values())) + sorted({f"Type: {data['types'][str(g)]}" for g in goods if str(g) in data.get("types", {})})
+
+
 KINDS = ("city", "lagrange", "orbit", "surface")
 
 
@@ -217,11 +232,12 @@ def within(data, picked):
     return {picked} & set(data["terminals"])
 
 
-def best(data, scu, speed, spool, budget=None, start=None, system=None, legal=False, minutes=30, sort="hour", now=None, end=None, only=None):
+def best(data, scu, speed, spool, budget=None, start=None, system=None, legal=False, minutes=30, sort="hour", now=None, end=None, only=None, goods=None):
     """The best buyer for each cargo at each terminal. `start`, `end` and `only` (for both ends) are sets of terminals.
+    With `goods`, a set of cargoes, every buyer is listed rather than the best one.
     An hour is as many there-and-back trips as fit, returning empty."""
     now, illegal = now or time.time(), set(data["illegal"])
-    live = [p for p in data["prices"] if p["at"] in data["terminals"] and now - p["seen"] < TOO_OLD and (only is None or p["at"] in only) and not (legal and p["goods"] in illegal)
+    live = [p for p in data["prices"] if p["at"] in data["terminals"] and now - p["seen"] < TOO_OLD and (only is None or p["at"] in only) and (goods is None or p["goods"] in goods) and not (legal and p["goods"] in illegal)
             and (not system or data["terminals"][p["at"]]["system"] == system)]
     buyers = {}
     for p in live:
@@ -250,7 +266,7 @@ def best(data, scu, speed, spool, budget=None, start=None, system=None, legal=Fa
                    "cost": units * a["buy"], "profit": profit, "distance": gap, "minutes": trip,
                    "hour": None if trip is None else round(profit * 60 / trip), "seen": min(a["seen"], b["seen"])}
             rank = (row["hour"] or 0, profit) if sort == "hour" else (profit, row["hour"] or 0)
-            key = a["goods"], a["at"]
+            key = a["goods"], a["at"], goods is not None and b["at"]
             if key not in found or rank > found[key][0]:
                 found[key] = rank, row
     return [row for _, row in sorted(found.values(), key=lambda f: f[0], reverse=True)]

@@ -1,6 +1,6 @@
 import { h, num, link, send } from "/app.js";
 
-/* A trade route picked on the Trade page, followed on the Live page. The server works out how far along it is. */
+/* Trade routes picked on the Trade page and mission cargo added by hand, followed on the Live page. The server works out how far along each one is and the best order of stops. */
 export const loader = (r) => h("button", { type: "button", class: "load", onclick: async (e) => {
   const button = e.currentTarget;
   button.disabled = true;
@@ -8,31 +8,76 @@ export const loader = (r) => h("button", { type: "button", class: "load", onclic
   catch (err) { button.disabled = false; button.textContent = err.message; }
 } }, "Load in Live");
 
-export function objective(refresh) {
-  const el = h("section", { class: "run", hidden: true }), wrong = h("p", { class: "warn", role: "alert" });
-  let shown = "";
-  const button = (text, body) => h("button", { type: "button", onclick: async () => {
-    wrong.textContent = "";
-    try { await send("route", body); await refresh(); } catch (e) { wrong.textContent = e.message; }
-  } }, text);
-  const spot = (p) => (p.spot ? link("location", p.spot, p.name) : p.name);
-  const away = (r) => (r.here ? h("strong", { class: "good" }, "You're here") : r.distance ? `${num(Math.round(r.distance))} Gm away` : r.distance === 0 ? "In this area" : null);
+/* A section that folds away. This browser remembers which ones are closed. */
+export function fold(name, title, ...body) {
+  const key = `schit-fold-${name}`, extra = h("span", { class: "soft" });
+  let open = true;
+  try { open = localStorage.getItem(key) !== "closed"; } catch { /* private window: starts open */ }
+  const el = h("details", { class: "fold", open, ontoggle: () => { try { localStorage.setItem(key, el.open ? "open" : "closed"); } catch { /* lasts until the tab closes */ } } }, h("summary", {}, h("h2", {}, title), extra), ...body);
+  return { el, extra };
+}
 
-  return { el, set(r, balance, tablet) {
-    const now = JSON.stringify([r, r?.stage === 0 && balance, tablet]);
-    if (now === shown) return;
-    shown = now;
-    el.hidden = !r;
-    if (!r) return;
-    const income = r.scu * r.sell, afford = Math.floor(balance / r.buy);
-    const step = (n, name, ...body) => h("li", { class: r.stage > n ? "done" : r.stage === n ? "now" : "", "aria-current": r.stage === n ? "step" : null }, h("strong", {}, r.stage > n ? `${name}: done` : name), h("div", {}, ...body), r.stage === n && h("div", { class: "soft" }, away(r)));
-    const paid = r.spent > 0 && r.got > 0;
-    el.replaceChildren(...[
-      h("div", { class: "link" }, h("h2", {}, `Trade run: ${r.name}`), !tablet && [r.stage === 0 && button("I've bought it", { stage: 1 }), r.stage === 1 && button("I've sold it", { stage: 2 }), r.stage > 0 && button(r.stage > 1 ? "Run it again" : "Start over", { stage: 0 }), button("Clear", { clear: true })]),
-      h("ol", {}, step(0, "Buy", `${num(r.scu)} SCU at `, spot(r.from), `, about ${num(r.cost)} aUEC`), step(1, "Sell", "At ", spot(r.to), `, for about ${num(income)} aUEC`),
-        h("li", { class: r.stage > 1 ? "now" : "" }, h("strong", {}, r.stage > 1 ? "Run complete" : "Profit"), h("div", { class: r.stage > 1 ? "good" : null }, paid && r.stage > 1 ? `${r.got >= r.spent ? "+" : "−"}${num(Math.abs(r.got - r.spent))} aUEC` : `About ${num(income - r.cost)} aUEC`),
-          paid && r.stage > 1 && h("div", { class: "soft" }, `Paid ${num(r.spent)}, got ${num(r.got)}`))),
-      r.stage === 0 && balance > 0 && balance < r.cost && h("p", { class: "warn" }, `You can afford about ${num(afford)} SCU of it right now.`),
-      wrong].filter(Boolean));
+export function objective(refresh) {
+  const wrong = h("p", { class: "warn", role: "alert" }), body = h("div", {}), places = h("datalist", { id: "run-places" });
+  let shown = "", listed = 0;
+  const change = async (sent) => {
+    wrong.textContent = "";
+    try { await send("route", sent); shown = ""; await refresh(); return true; } catch (e) { wrong.textContent = e.message; return false; }
+  };
+  const field = (name, label, more) => h("label", {}, label, h("input", { name, autocomplete: "off", ...more }));
+  const adder = h("details", { class: "adder" }, h("summary", {}, "Add mission cargo"),
+    h("form", { class: "filters", onsubmit: async (e) => {
+      e.preventDefault();
+      const form = e.target, v = Object.fromEntries(new FormData(form));
+      if (await change({ mission: v.mission, from: v.from, to: v.to, scu: Number(v.scu) })) { form.reset(); adder.open = false; }
+    } }, field("mission", "What", { required: true, maxlength: 60, placeholder: "Such as Quartz for Covalex" }), field("from", "Pick up at (empty if aboard)", { list: "run-places" }), field("to", "Deliver to", { list: "run-places", required: true }),
+    field("scu", "SCU", { type: "number", min: 0, max: 100000, value: 0, required: true }), h("button", {}, "Add")),
+    h("p", { class: "small soft" }, "The game only shares the contract you're tracking, so add other accepted missions here."), places);
+  const { el, extra } = fold("runs", "Route plan", body, wrong, adder);
+  el.classList.add("run");
+  el.hidden = true;
+
+  const button = (text, sent, about) => h("button", { type: "button", "aria-label": about ? `${text}: ${about}` : null, onclick: () => change(sent) }, text);
+  const spot = (p) => (p.spot ? link("location", p.spot, p.name) : p.name);
+  const signed = (n) => `${n < 0 ? "−" : "+"}${num(Math.abs(n))} aUEC`;
+  const away = (stop, first, since) => (first && since && stop.distance != null ? `${num(Math.round(stop.distance))} Gm from ${since}` : stop.here ? h("strong", { class: "good" }, "You're here") : stop.distance ? `${num(Math.round(stop.distance))} Gm ${first ? "away" : "on"}` : stop.distance === 0 ? "In the same area" : "Distance not known");
+  const amount = (a, tablet) => (tablet ? `${num(a.scu)} SCU` : h("label", {}, h("input", { type: "number", min: 1, max: 100000, value: a.scu, "aria-label": `SCU of ${a.name}`, onchange: (e) => { const scu = Number(e.target.value); e.target.blur(); change({ id: a.id, scu }); } }), " SCU"));
+
+  return { el, places(names) {
+    if (names && names.length !== listed) { listed = names.length; places.replaceChildren(...names.map((value) => h("option", { value }))); }
+  }, set(runs, now, tablet) {
+    const balance = now?.balance || 0, contract = now?.contract, state = JSON.stringify([runs, balance, contract?.title, contract?.objective, tablet]);
+    // Leave the plan alone while an amount is being typed.
+    if (state === shown || (body.contains(document.activeElement) && document.activeElement.tagName === "INPUT")) return;
+    shown = state;
+    el.hidden = !runs || (!now && !runs.items.length);
+    if (el.hidden) return;
+    adder.hidden = tablet;
+    const { items, plan } = runs, open = items.filter((r) => r.stage < 2), done = items.filter((r) => r.stage > 1);
+    let purse = balance, short = null;
+    const act = (a, stop) => {
+      if (a.id === "contract") return h("div", { class: "act" }, h("span", {}, h("strong", {}, "Your contract: "), contract?.title, contract?.objective && h("span", { class: "soft under" }, contract.objective)));
+      const run = items.find((r) => r.id === a.id), taken = run.stage === 1, mission = run.kind === "mission", words = mission ? ["Pick up ", "Deliver ", "Picked up", "Delivered"] : ["Buy ", "Sell ", "Bought", "Sold"];
+      purse += a.buy ? -a.money : a.money;
+      if (a.buy && balance > 0 && purse < 0 && !short) short = [stop.name, -purse];
+      return h("div", { class: "act" }, h("span", {}, h("strong", {}, words[a.buy ? 0 : 1]), a.scu > 0 && amount(a, tablet), ` ${a.name}`, h("span", { class: "soft" }, mission ? " mission" : ` about ${num(a.money)}`)),
+        !tablet && h("span", { class: "do" }, a.buy ? button(words[2], { id: a.id, stage: 1 }, a.name) : taken && [button(words[3], { id: a.id, stage: 2 }, a.name), run.from.id !== run.to.id && button("Undo", { id: a.id, stage: 0 }, `${a.name} isn't aboard yet`)], (a.buy || taken) && button("Remove", { id: a.id, clear: true }, a.name)));
+    };
+    const stops = plan.stops.map((stop, i) => {
+      const lines = stop.actions.map((a) => act(a, stop));
+      return h("li", { class: i ? "" : "now", "aria-current": i ? null : "step" }, h("div", {}, h("strong", {}, `${i + 1}. `, spot(stop)), stop.near !== stop.name && h("span", { class: "soft" }, ` ${stop.near}`)), h("div", { class: "soft" }, away(stop, !i, plan.since)), ...lines,
+        h("div", { class: "small soft" }, stop.hold ? `Leaves with ${num(stop.hold)}${plan.hold ? ` of ${num(plan.hold)}` : ""} SCU` : "Leaves empty"));
+    });
+    const profit = open.reduce((sum, r) => sum + r.scu * r.sell - r.cost, 0), known = plan.stops.every((s) => s.distance !== null);
+    extra.textContent = [plan.stops.length > 0 && `Next: ${plan.stops[0].name}`, profit !== 0 && `About ${signed(profit)}`, plan.stops.length > 1 && `${plan.stops.length} stops`, known && plan.distance > 0 && `${num(Math.round(plan.distance))} Gm`].filter(Boolean).join(" · ");
+    body.replaceChildren(...[
+      plan.trips && h("p", { class: "warn" }, plan.trips === "extra" ? `It doesn't all fit in ${num(plan.hold)} SCU at once, so this makes an extra trip. Lower an amount to do it in one.` : `This is more than your ship's ${num(plan.hold)} SCU. Lower an amount to fit.`),
+      short && h("p", { class: "warn" }, `You'd be about ${num(short[1])} aUEC short at ${short[0]}.`),
+      stops.length > 0 && h("ol", {}, ...stops),
+      !items.length && !stops.length && h("p", { class: "soft" }, "Nothing planned. Press “Load in Live” on a trade route", !tablet && ", or add mission cargo", "."),
+      ...done.map((r) => h("div", { class: "link done" }, h("span", {}, h("strong", {}, `${r.name}: done `), r.kind !== "mission" && (r.spent > 0 && r.got > 0 ? h("span", { class: r.got >= r.spent ? "good" : "warn" }, signed(r.got - r.spent)) : h("span", { class: "soft" }, `about ${signed(r.scu * r.sell - r.cost)}`))),
+        !tablet && [r.kind !== "mission" && button("Run it again", { id: r.id, stage: 0 }, r.name), button("Remove", { id: r.id, clear: true }, r.name)])),
+      !tablet && items.length > 1 && h("div", { class: "link" }, button("Clear all", { clear: true })),
+    ].filter(Boolean));
   } };
 }

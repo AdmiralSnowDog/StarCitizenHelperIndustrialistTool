@@ -2,7 +2,7 @@ import { h, api, send, num, table, link, time, plural } from "/app.js";
 import { instruments } from "/instruments.js";
 import { change, money } from "/money.js";
 import { lookup } from "/lookup.js";
-import { loader, objective } from "/objective.js";
+import { fold, loader, objective } from "/objective.js";
 import { rocks } from "/rocks.js";
 
 /* The page asks for the game's state once a second, or four times while you sit in a ship so its dials move smoothly, and for advice only when something it depends on has changed. */
@@ -61,7 +61,7 @@ function trades(t) {
         table([["Cargo", (r) => h("span", {}, r.goods, loader(r))], ["Buy at", (r) => spot(r.from)], ["Sell at", (r) => spot(r.to)], ["Load", (r) => `${num(r.scu)} SCU`, 1], ["Cost", (r) => num(r.cost), 1],
           ["Profit per run", (r) => num(r.profit), 1], ["Per hour, about", (r) => h("strong", {}, num(r.hour)), 1]], t.items),
         h("p", { class: "small soft" }, "It can't see what is already in your hold. ", h("a", { href: `#/trade?ship=${t.ship.id}&budget=${t.budget}` }, "Open the full Trade page"))] :
-        h("p", {}, !t.ship ? "Pick a ship to see its routes, or sit in one and it's used by itself." : !t.scope ? "There's no trade terminal around here." : "Nothing here turns a profit with your balance and ship."),
+        h("p", {}, !t.ship ? "Pick your ship above to see its routes. This browser remembers it. Or sit in one and it's used by itself." : !t.scope ? "There's no trade terminal around here." : "Nothing here turns a profit with your balance and ship."),
   ];
 }
 
@@ -76,7 +76,8 @@ export async function showLive() {
   const top = h("div", {}), bottom = h("div", {}), line = h("p", { role: "status" }), setup = h("div", {}), alarm = h("div", { role: "status" });
   // The ship list stays put while the rest is redrawn, or it would close as you choose.
   const ship = h("select", { onchange: () => { remember(ship.value); asked = 0; tick(); } }), routes = h("div", {});
-  const market = h("section", { hidden: true }, h("h2", {}, "Best trades from here"), h("div", { class: "filters" }, h("label", {}, "Ship", ship)), routes);
+  const market = fold("trades", "Best trades from here", h("div", { class: "filters" }, h("label", {}, "Ship", ship)), routes).el;
+  market.hidden = true;
   const showTrades = (a) => {
     market.hidden = !a?.trade;
     if (market.hidden) return;
@@ -94,12 +95,12 @@ export async function showLive() {
     power.disabled = false;
   } }, "Telemetry");
   const page = h("div", {}, h("h1", {}, "Live"), h("div", { class: "link" }, line, power), alarm, top, run.el, dials.el, stones.el, market, finder.el, purse.el, bottom, setup);
-  let key = "", seated = false, asked = 0, setupFor = "", refuel = null;
+  let version = "", key = "", seated = false, asked = 0, setupFor = "", refuel = null;
   const warn = (now) => { dials.set(now); redraw(alarm, now && [now.alerts, refuel], warnings(now?.alerts || [], refuel)); };
 
   const tick = async () => {
     let s;
-    try { s = await api("live"); } catch (e) {
+    try { s = await api("live", { ship: picked() }); } catch (e) {
       const unpaired = e.message.includes("paired");
       power.hidden = true; run.set(null);
       top.replaceChildren(); bottom.replaceChildren(); showTrades(null); purse.set(null); stones.set(null); key = ""; refuel = null; warn(null);
@@ -112,6 +113,9 @@ export async function showLive() {
       }
       return;
     }
+    // SCHIT was updated while this page was open: load the new one, unless you're typing.
+    version ||= s.page;
+    if (version !== s.page && !["INPUT", "SELECT"].includes(document.activeElement?.tagName)) return location.reload();
     const playing = s.now?.playing;
     power.hidden = s.tablet || !s.ready;
     power.setAttribute("aria-checked", String(s.status !== "paused"));
@@ -119,7 +123,7 @@ export async function showLive() {
     line.textContent = playing ? "Connected to the game" : s.problem || words[s.status];
     seated = Boolean(playing && s.now.ship);
     warn(playing ? s.now : null);
-    run.set(s.route, playing ? s.now.balance : 0, s.tablet);
+    run.set(s.runs, playing ? s.now : null, s.tablet);
     finder.set((playing && (s.now.ship?.name || s.flown)) || "");
     top.replaceChildren(...(playing ? state(s).flat(9).filter(Boolean) : []));
     const next = playing ? JSON.stringify([s.now.where, s.now.seat, s.now.ship?.flies, s.flown, s.now.balance, s.now.contract?.id, s.now.contract?.title, picked(), s.session?.began, s.session?.earned, s.session?.spent]) : "";
@@ -129,7 +133,7 @@ export async function showLive() {
       const mine = asked = Date.now();
       try { const a = await api("live/nearby", { ship: picked() });
         if (asked !== mine) return; // another ship was picked meanwhile
-        bottom.replaceChildren(...advice(a).flat(9).filter(Boolean)); showTrades(a); purse.set(a.money); stones.set(a.rocks); key = next; refuel = a.nearest?.find((n) => n.service === "refuel"); warn(s.now); } catch { /* the next tick tries again */ }
+        bottom.replaceChildren(...advice(a).flat(9).filter(Boolean)); showTrades(a); run.places(a.places); purse.set(a.money); stones.set(a.rocks); key = next; refuel = a.nearest?.find((n) => n.service === "refuel"); warn(s.now); } catch { /* the next tick tries again */ }
     }
     const want = s.tablet ? "none" : `${s.ready}${s.address}${s.tablets}`;
     if (want !== setupFor && !setup.contains(document.activeElement)) { setupFor = want; setup.replaceChildren(...(s.tablet ? [] : controls(s))); }

@@ -172,6 +172,19 @@ class Trade(unittest.TestCase):
         self.assertEqual([r["from"]["name"] for r in self.best(*goods, start={"b"})], ["B"])
         self.assertEqual({r["to"]["system"] for r in self.best(*goods, system="Stanton")}, {"Stanton"})
 
+    def test_cargo_search(self):
+        data = market(price(1, "a", buy=10, stock=50, seen=2e9), price(1, "b", sell=15, seen=2e9), price(1, "d", sell=12, seen=2e9), price(2, "a", buy=10, stock=50, seen=2e9), price(2, "b", sell=11, seen=2e9))
+        for p in data["prices"]:
+            p["name"] = {1: "Scrap", 2: "Compboard"}[p["goods"]]
+        data["types"] = {"1": "Scrap", "2": "Scrap", "3": "Gas"}
+        self.assertEqual([trade.cargo(data, t) for t in ("scrap", "Type: Scrap", "scr", "comp", "type:gas", "zzz", "!")], [{1}, {1, 2}, {1, 2}, {2}, set(), set(), set()])
+        self.assertEqual(trade.searchable(data), ["Compboard", "Scrap", "Type: Scrap"])
+        with mock.patch.object(trade, "_data", data):
+            got = lambda **q: sorted((r["goods"], r["to"]["name"]) for r in service.answer("/api/trade", q)["items"])
+            self.assertEqual(got(), [("Compboard", "B"), ("Scrap", "B")])
+            self.assertEqual(got(cargo="Scrap"), [("Scrap", "B"), ("Scrap", "D")], "every buyer")
+            self.assertEqual(got(cargo="zzz"), [])
+
     def test_areas(self):
         data = market(price(1, "a", buy=10, stock=50, seen=2e9), price(1, "b", sell=15, seen=2e9), price(1, "c", sell=99, seen=2e9), price(1, "d", sell=12, seen=2e9))
         for uid, name, near in (("a", "Babbage", "MicroTech"), ("b", "MIC-L1", "microTech Lagrange Point 1"), ("c", "Megumi", "Pyro VI Lagrange Point 5"), ("d", "Pyro Gateway", "Pyro Gateway (Stanton system)")):
@@ -542,30 +555,106 @@ class Live(unittest.TestCase):
         def play(balance, place):
             n[0] += 1
             self.game.hear(frame(n[0], balance=balance, path=("Stanton System", "Stanton", place)))
-            r = service.live_state(False)["route"]
-            return r and (r["stage"], r["here"], r["distance"], r["spent"], r["got"])
+            r = service.live_state(False)["runs"]
+            return r and ([(i["stage"], i["spent"], i["got"]) for i in r["items"]] or None)
 
         with mock.patch.object(trade, "_data", data):
             pick = {"goods": 1, "from": "a", "to": "b", "scu": 100}
+            first = lambda: service.saved_runs(service.live.settings())[0]["id"]
             self.assertIsNone(play(5000, "Here"))
-            for bad in ({}, {**pick, "goods": 2}, {**pick, "to": "a"}, {**pick, "scu": 0}, {**pick, "scu": "9"}, {"stage": 1}):
+            for bad in ({}, {**pick, "goods": 2}, {**pick, "to": "a"}, {**pick, "scu": 0}, {**pick, "scu": "9"}, {"id": 1, "stage": 1}):
                 with self.assertRaises(service.Problem, msg=bad):
                     service.change_live("route", bad)
+            service.change_live("route", {**pick, "scu": 50})
             service.change_live("route", pick)
-            self.assertEqual(play(5000, "There"), (0, False, 60.0, 0, 0))
-            self.assertEqual(play(4900, "Here"), (0, True, 0, 100, 0), "a small purchase isn't the cargo")
-            self.assertEqual(play(4000, "Here"), (1, False, 60.0, 1000, 0))
-            self.assertEqual(play(5500, "Here")[0], 1, "money from elsewhere isn't the sale")
-            self.assertEqual(play(7000, "There"), (2, True, 0, 1000, 1500))
+            self.assertEqual(play(5000, "There"), [(0, 0, 0)], "loading it again only updates it")
+            self.assertEqual(play(4900, "Here"), [(0, 100, 0)], "a small purchase isn't the cargo")
+            self.assertEqual(play(4000, "Here"), [(1, 1000, 0)])
+            self.assertEqual(play(5500, "Here")[0][0], 1, "money from elsewhere isn't the sale")
+            self.assertEqual(play(7000, "There"), [(2, 1000, 1500)])
+            self.assertEqual(service.live_state(False)["runs"]["plan"]["stops"], [])
             self.assertNotIn("path", self.game.money()["changes"][0])
-            service.change_live("route", {"stage": 0})
-            with mock.patch.object(service.time, "time", return_value=4e9):
-                service.change_live("route", {"stage": 0})
-            self.assertEqual(play(7000, "Here"), (0, True, 0, 0, 0), "starting over forgets the last run")
-            service.change_live("route", {"stage": 1})
-            self.assertEqual(play(7000, "Here")[0], 1)
-            service.change_live("route", {"clear": True})
+            service.change_live("route", {"id": first(), "stage": 0})
+            self.assertEqual(play(7000, "Here"), [(0, 0, 0)], "starting over forgets the last run")
+            service.change_live("route", {"id": first(), "stage": 1})
+            self.assertEqual(play(7000, "Here")[0][0], 1)
+            for bad in ({"id": first(), "scu": 0}, {"id": first(), "stage": 3}, {"id": first()}):
+                with self.assertRaises(service.Problem, msg=bad):
+                    service.change_live("route", bad)
+            service.change_live("route", {"id": first(), "clear": True})
             self.assertIsNone(play(7000, "Here"))
+
+            # Two cargoes from one terminal: each payment goes to the one it fits.
+            data["prices"] += [price(2, "a", buy=100, stock=500, seen=2e9), price(2, "b", sell=150, seen=2e9)]
+            service.change_live("route", pick)
+            service.change_live("route", {**pick, "goods": 2, "scu": 90})
+            self.assertEqual(play(6000, "Here"), [(1, 1000, 0), (0, 0, 0)])
+            service.change_live("route", {"id": service.saved_runs(service.live.settings())[1]["id"], "scu": 10})
+            self.assertEqual(play(5000, "Here"), [(1, 1000, 0), (1, 1000, 0)])
+            self.assertEqual(play(6500, "There"), [(2, 1000, 1500), (1, 1000, 0)])
+            self.assertEqual(play(8000, "There"), [(2, 1000, 1500), (2, 1000, 1500)])
+            service.change_live("route", {"clear": True})
+            self.assertIsNone(play(8000, "Here"))
+            service.live.save(route={**service.nearby.load(data, pick), "loaded": 5, "marked": 1})
+            self.assertEqual(play(8000, "Here"), [(1, 0, 0)], "a route saved before they could be stacked")
+            service.change_live("route", {"clear": True})
+
+    def test_missions_in_the_plan(self):
+        data = market(price(1, "a", buy=10, stock=500, seen=2e9), price(1, "b", sell=15, seen=2e9))
+        spot = lambda uid, name, orbit, short="": {"id": uid, "name": name, "short": short, "system": "Stanton", "around": [], "orbit": orbit, "has": []}
+        data["guide"] = [spot("s1", "Here Station", 1), spot("s2", "There Outpost", 2, "Bob"), spot("s3", "ARC-L9 Long Name", 2, "ARC-L9")]
+        data["terminals"]["a"]["spot"], data["terminals"]["b"]["spot"] = "s1", "s2"
+        said = lambda text, done=0: {"title": "Haul", "objective": text, "done": done, "total": 2}
+        goal = lambda *a: (service.nearby.goal(data, said(*a), "Stanton") or {}).get("to", {}).get("id")
+        self.assertEqual([goal("Deliver 0/8 SCU to There Outpost."), goal("Take it from ARC-L9 to Here Station"), goal("Kill Bob"), goal("There Outposts"), goal("Go to Here Station", 2)], ["s2", "s3", None, None, None])
+        contract = pb((1, 7), (2, pb((2, "Haul"), (4, pb((1, "Deliver 0/8 SCU to There Outpost"))), (6, 2))))
+        with mock.patch.object(trade, "_data", data):
+            self.game.hear(frame(1, path=("Stanton System", "Stanton", "Here Station"), contract=contract))
+            stops = lambda **kw: [(s["name"], [(a["id"] if a["id"] == "contract" else a["name"], a["buy"]) for a in s["actions"]]) for s in service.live_state(False, **kw)["runs"]["plan"]["stops"]]
+            self.assertEqual(stops(), [("There Outpost", [("contract", False)])], "only the contract")
+            for bad in ({"mission": ""}, {"mission": "X", "to": "Nowhere", "scu": 1}, {"mission": "X", "from": "Nowhere", "to": "Here Station", "scu": 1}, {"mission": "X", "to": "Here Station", "scu": -1}):
+                with self.assertRaises(service.Problem, msg=bad):
+                    service.change_live("route", bad)
+            service.change_live("route", {"goods": 1, "from": "a", "to": "b", "scu": 60})
+            service.change_live("route", {"mission": "Crates", "from": "here station", "to": "There Outpost", "scu": 40})
+            got = stops(picked="7")
+            self.assertEqual([(n, len(a)) for n, a in got], [("A", 2), ("B", 3)], "a terminal and a mission share a stop")
+            self.assertEqual(service.live_state(False, "7")["runs"]["plan"]["hold"], 100)
+            self.game.hear(frame(2, path=("Stanton System",)))
+            p = service.live_state(False, "7")["runs"]["plan"]
+            self.assertEqual((p["since"], p["stops"][0]["name"], p["stops"][0]["here"]), ("Here Station", "A", False), "open space keeps the plan")
+            self.game.left = None
+            self.assertIsNone(service.live_state(False)["runs"]["plan"]["since"])
+            for r in service.live_state(False)["runs"]["items"]:
+                service.change_live("route", {"id": r["id"], "stage": 1})
+            self.assertEqual(service.live_state(False)["runs"]["plan"]["since"], "Here Station", "where the cargo came from")
+            service.change_live("route", {"clear": True})
+            service.change_live("route", {"mission": "Aboard", "to": "ARC-L9", "scu": 0})
+            self.assertEqual(service.live_state(False)["runs"]["items"][0]["stage"], 1)
+            service.change_live("route", {"clear": True})
+
+    def test_the_order_of_stops(self):
+        data = market()
+        for t, orbit in (("a", 1), ("b", 2), ("d", 2), ("e", 4)):
+            data["terminals"][t] = {"name": t, "near": t, "system": "Stanton", "orbit": orbit, "spot": t}
+        data["gaps"] = {"1-2": 10.0, "1-4": 50.0, "2-4": 45.0}
+        run = lambda uid, a, b, scu=10, stage=0: {"id": uid, "name": f"G{uid}", "from": trade.place(data, a), "to": trade.place(data, b), "scu": scu, "buy": 1, "sell": 2, "stage": stage}
+        here = {"place": {"id": "a"}, "orbit": 1}
+
+        def order(*runs, hold=None):
+            p = service.nearby.plan(data, list(runs), here, hold, 200e6, 0)
+            return [(s["name"], [("buy" if a["buy"] else "sell", a["id"]) for a in s["actions"]], s["hold"]) for s in p["stops"]], p["distance"], p["trips"]
+
+        both = [("a", [("buy", 1), ("buy", 2)], 20), ("b", [("sell", 1)], 10), ("d", [("sell", 2)], 0)]
+        stops, far, trips = order(run(1, "a", "b"), run(2, "a", "d"), hold=20)
+        self.assertEqual((sorted(s[0] for s in stops), stops[0], far, trips), (["a", "b", "d"], both[0], 10.0, None), "one pickup, then two drops around one body")
+        self.assertEqual(order(run(1, "a", "b"), run(2, "b", "e"), hold=10)[0], [("a", [("buy", 1)], 10), ("b", [("sell", 1), ("buy", 2)], 10), ("e", [("sell", 2)], 0)], "it sells before it buys")
+        stops, far, trips = order(run(1, "a", "b"), run(2, "a", "d"), hold=15)
+        self.assertEqual((len(stops), far, trips), (4, 30.0, "extra"))
+        self.assertTrue(all(s[2] <= 15 for s in stops))
+        self.assertEqual(order(run(1, "a", "b", 30), hold=15)[2], "over")
+        self.assertEqual(order(run(1, "a", "b", stage=1), run(2, "e", "a", stage=1))[0][0][:2], ("a", [("sell", 2)]), "sell here first")
+        self.assertEqual(order(), ([], 0, None))
 
     def test_breathable_air(self):
         for around, breathable in ((None, None), (pb((3, True)), True), (pb((1, -60.0)), False), (b"", False)):

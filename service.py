@@ -382,40 +382,93 @@ def trade_routes(q):
         raise Problem(400, "Pick a kind of law from the list.")
     only = {i for i, t in data["terminals"].items() if (not kinds or t.get("kind") in kinds) and (not q.get("law") or bool(t.get("lawful")) == (q["law"] == "yes"))}
     found = trade.best(data, amounts["scu"], speed, spool, amounts["budget"], start, q.get("system"), q.get("legal") == "1",
-                       amounts["minutes"], "run" if q.get("sort") == "run" else "hour", end=end, only=only)
+                       amounts["minutes"], "run" if q.get("sort") == "run" else "hour", end=end, only=only, goods=trade.cargo(data, q["cargo"]) if q.get("cargo") else None)
     return {"scu": amounts["scu"], "minutes": amounts["minutes"], "speed": speed, "speed_known": bool(ship and ship["speed"]), "priced": data["priced"],
             "error": trade.STATE["error"], "total": len(found), "items": found[:trade.SHOWN], "ships": [{k: s[k] for k in ("id", "name", "scu")} for s in data["ships"]],
-            "starts": trade.choices(data, {p["at"] for p in data["prices"] if p["buy"]}), "ends": trade.choices(data, {p["at"] for p in data["prices"] if p["sell"]})}
+            "cargo": trade.searchable(data), "starts": trade.choices(data, {p["at"] for p in data["prices"] if p["buy"]}), "ends": trade.choices(data, {p["at"] for p in data["prices"] if p["sell"]})}
 
 
-def live_state(tablet):
+def page_version():
+    """Changes when an update brings new pages, so an open one knows to load again."""
+    return f"{max((WEB / name).stat().st_mtime_ns for name, _ in FILES.values()):x}"
+
+
+def live_state(tablet, picked=None):
     saved, said = live.settings(), live.GAME.snapshot()
-    return {**said, "route": loaded_route(saved.get("route"), said["now"]), "tablet": tablet, **({} if tablet else {"address": saved["address"], "ready": bool(saved["passphrase"]), "tablets": len(saved["tablets"])})}
+    return {**said, "runs": loaded_runs(saved, said, picked), "page": page_version(), "tablet": tablet, **({} if tablet else {"address": saved["address"], "ready": bool(saved["passphrase"]), "tablets": len(saved["tablets"])})}
 
 
-def loaded_route(route, now):
-    data = trade.load()
-    if not route or not data:
+RUNS = 6  # loaded at once
+_runs = threading.RLock()
+_plan = [None, None]  # the last plan and what it was made for: the page asks up to four times a second
+
+
+def saved_runs(saved):
+    old = saved.get("route")  # a single one, before they could be stacked
+    return saved.get("runs") or ([{**old, "id": old["loaded"]}] if old else [])
+
+
+def loaded_runs(saved, said, picked=None):
+    data, runs = trade.load(), saved_runs(saved)
+    if not data:
         return None
-    since, stage = live.GAME.reached
-    found = nearby.progress(data, route, now["where"] if now else [], live.GAME.moves(), stage if since == route["loaded"] else 0)
-    live.GAME.reached = route["loaded"], found["stage"]
-    return found
+    with _runs:
+        nearby.settle(data, runs, live.GAME.moves(), live.GAME.runs)
+        items = [{**{k: r[k] for k in ("id", "name", "from", "to", "scu", "buy", "sell", "cost")}, "kind": r.get("kind"), **live.GAME.runs[r["id"]]} for r in runs]
+        now, ship = said["now"], next((s for s in data["ships"] if str(s["id"]) == picked), None) or said["flown"] and nearby.ship(data, said["flown"])
+        here = nearby.locate(data, now["where"]) if now else None
+        came = next((r["from"] for r in reversed(items) if r["stage"] == 1 and r["from"]["spot"] and r["from"] != r["to"]), None)
+        came = came and next(({"place": {"id": p["id"], "name": p["name"]}, "orbit": p["orbit"], "system": p["system"], "label": p["name"]} for p in data["guide"] if p["id"] == came["spot"]), None)
+        if here and here["orbit"]:
+            live.GAME.left = here
+        here, since = nearby.start(here, live.GAME.left or came)
+        tracked = nearby.goal(data, now["contract"], here and here["system"]) if now else None
+        key = json.dumps([tracked, since, [(r["id"], r["scu"], r["stage"]) for r in items], here and [here["place"], here["orbit"]], ship and ship["id"], data["priced"]])
+        if _plan[0] != key:
+            speed, spool = (ship["speed"], ship["spool"]) if ship and ship["speed"] else trade.usual_speed(data)
+            _plan[:] = key, nearby.plan(data, [r for r in items if r["stage"] < 2] + ([tracked] if tracked else []), here, ship["scu"] if ship else None, speed, spool, bool(since))
+            _plan[1]["since"] = since
+        return {"items": items, "plan": _plan[1]}
 
 
 def change_route(sent):
-    route = live.settings().get("route")
-    if sent.get("clear"):
-        return live.save(route=None)
-    if "stage" in sent:
-        if not route or sent["stage"] not in (0, 1, 2):
-            raise Problem(400, "Load a trade route first.")
-        # Going back to the start also forgets what was paid before.
-        return live.save(route={**route, "marked": sent["stage"], **({} if sent["stage"] else {"loaded": round(time.time() * 1000)})})
-    route = nearby.load(prices(), sent)
-    if not route:
-        raise Problem(400, "That route isn't on offer any more.")
-    live.save(route={**route, "loaded": round(time.time() * 1000), "marked": 0})
+    with _runs:
+        runs, ledger = saved_runs(live.settings()), live.GAME.runs
+        keep = lambda runs: live.save(runs=runs, route=None)
+        if "id" not in sent and sent.get("clear"):
+            return keep([])
+        if "id" in sent:
+            run = next((r for r in runs if r["id"] == sent["id"]), None)
+            if not run:
+                raise Problem(400, "That trade route isn't loaded any more.")
+            if sent.get("clear"):
+                return keep([r for r in runs if r is not run])
+            if "scu" in sent:
+                if type(sent["scu"]) is not int or not 0 < sent["scu"] <= 100000:
+                    raise Problem(400, "The amount should be a whole number of SCU, at least 1.")
+                run.update(scu=sent["scu"], cost=sent["scu"] * run["buy"])
+            elif sent.get("stage") in (1, 2):
+                run["marked"] = sent["stage"]
+            elif sent.get("stage") == 0:
+                # Going back to the start also forgets what was paid before.
+                run.update(marked=0, loaded=round(time.time() * 1000))
+                ledger.pop(run["id"], None)
+            else:
+                raise Problem(400, "Pick what to change.")
+            return keep(runs)
+        hauled = "mission" in sent
+        new = nearby.haul(prices(), sent) if hauled else nearby.load(prices(), sent)
+        if not new and hauled:
+            raise Problem(400, "Say what it is, and pick the places from the list.")
+        if not new:
+            raise Problem(400, "That route isn't on offer any more.")
+        same = lambda r: (r["name"], r["from"]["id"], r["to"]["id"]) == (new["name"], new["from"]["id"], new["to"]["id"])
+        # Loading one again that hasn't started only updates it.
+        runs = [r for r in runs if not (same(r) and max(r["marked"], ledger.get(r["id"], {}).get("stage", 0)) == 0)]
+        if len(runs) >= RUNS:
+            raise Problem(400, f"{RUNS} runs are planned already. Remove one on the Live page first.")
+        at = round(time.time() * 1000)
+        keep([*runs, {**new, "id": max([at, *(r["id"] + 1 for r in runs)]), "loaded": at, "marked": new.get("marked", 0)}])
 
 
 def live_nearby(picked=None):
@@ -424,10 +477,11 @@ def live_nearby(picked=None):
     now = said["now"]
     if not now or not now["playing"]:
         return {"playing": False}
-    data, out = trade.load(), {"playing": True, "here": None, "nearest": [], "trade": None, "contract": None, "ships": [], "rocks": None, "money": live.GAME.money(), "services": {k: v[0] for k, v in guide.SERVICES.items()}}
+    data, out = trade.load(), {"playing": True, "here": None, "nearest": [], "trade": None, "contract": None, "ships": [], "rocks": None, "money": live.GAME.money(), "places": [], "services": {k: v[0] for k, v in guide.SERVICES.items()}}
     if data:
         here = nearby.locate(data, now["where"])
         out["here"] = here and {k: here[k] for k in ("system", "label", "place")}
+        out["places"] = sorted({p["name"] for p in data["guide"]})
         out["nearest"] = nearby.nearest(data, here)
         out["ships"] = [{k: s[k] for k in ("id", "name", "scu")} for s in data["ships"]]
         flown = next((s for s in data["ships"] if str(s["id"]) == picked), None) or said["flown"] and nearby.ship(data, said["flown"])
@@ -567,7 +621,8 @@ class Handler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         if url.path in ("/api/live", "/api/live/nearby"):
             self.may_see_live()
-            return self.reply(200, live_state(self.tablet) if url.path == "/api/live" else live_nearby(parse_qs(url.query).get("ship", [None])[0]))
+            picked = parse_qs(url.query).get("ship", [None])[0]
+            return self.reply(200, live_state(self.tablet, picked) if url.path == "/api/live" else live_nearby(picked))
         if url.path.startswith("/api/"):
             return self.reply(200, answer(url.path, {k: v[0] for k, v in parse_qs(url.query).items()}))
         if url.path not in FILES:

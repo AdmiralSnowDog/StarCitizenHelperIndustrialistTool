@@ -113,7 +113,8 @@ function filters(route, args, fields, resets = {}) {
   let wait;
   return h("div", { class: "filters" }, fields.map(([key, label, options]) => {
     if (options === "check") return h("label", { class: "check" }, h("input", { type: "checkbox", id: `f-${key}`, checked: args[key] === "1", onchange: (e) => go({ [key]: e.target.checked ? "1" : "" }) }), label);
-    if (!options) return h("label", {}, label, h("input", { type: "search", id: `f-${key}`, value: args[key] || "", oninput: (e) => { clearTimeout(wait); wait = setTimeout(() => go({ [key]: e.target.value }), 250); } }));
+    const list = options?.list; // suggestions for what to type
+    if (!options || list) return h("label", {}, label, list && h("datalist", { id: `l-${key}` }, list.map((value) => h("option", { value }))), h("input", { type: "search", id: `f-${key}`, list: list && `l-${key}`, value: args[key] || "", oninput: (e) => { clearTimeout(wait); wait = setTimeout(() => go({ [key]: e.target.value }), 250); } }));
     return h("label", {}, label, h("select", { id: `f-${key}`, onchange: (e) => go({ [key]: e.target.value }) },
       options.map(function option([value, text]) { // a list in place of the text is a group of options under that name
         return Array.isArray(text) ? h("optgroup", { label: value }, text.map(option)) : h("option", { value, selected: (args[key] || "") === value }, text);
@@ -278,6 +279,7 @@ async function trade({ system, ...args }) {
   const why = { ship: "Ship is full", stock: "All they stock", demand: "All they'll take", budget: "All you can afford" };
   return h("div", {}, h("h1", {}, "Trade routes and earnings"),
     filters("trade", args, [
+      ["cargo", "Cargo, by name or type", { list: t.cargo }],
       ["ship", "Ship", [["", "Any ship"], ...t.ships.map((s) => [String(s.id), `${s.name} (${num(s.scu)} SCU)`])]], ["scu", "Cargo space, SCU"], ["budget", "Budget, aUEC"],
       ["from", "Buy at", ends(t.starts)], ["to", "Sell at", ends(t.ends)],
       ["minutes", "Minutes landing and loading"], ["sort", "Best by", [["", "Profit per hour"], ["run", "Profit per run"]]], ["law", "Law", [["", "Anywhere"], ["yes", "Lawful: UEE places"], ["no", "Lawless: no UEE law"]]], ["legal", "Legal goods only", "check"]]),
@@ -292,9 +294,10 @@ async function trade({ system, ...args }) {
       ["Profit per run", (r) => h("strong", {}, num(r.profit)), 1], ["Profit per hour", (r) => (r.hour == null ? "Unknown" : num(r.hour)), 1],
       ["Distance", (r) => (r.distance == null ? "Unknown" : r.distance ? `${num(r.distance)} Gm` : "Same area"), 1],
       ["Buyer's demand", (r) => (r.demand_known ? "Reported" : "Not reported")], ["Price seen", (r) => `${ago(r.seen)} ago`],
-    ], t.items) : h("p", {}, "No profitable route fits. Try a bigger budget, a wider area, or fewer limits."),
+    ], t.items) : h("p", {}, args.cargo && `Nothing profitable matches “${args.cargo}”. `, !args.cargo && "No profitable route fits. ", "Try a bigger budget, a wider area, or fewer limits."),
     h("details", {}, h("summary", {}, "How this is worked out"),
       h("p", {}, "Prices and stock are reported by players, so check the terminal before you spend everything. Prices nobody has confirmed for 30 days are left out."),
+      h("p", {}, "Each cargo is listed once per seller, with its best buyer. Search for a cargo to see every buyer."),
       h("p", {}, "Profit per hour counts flying back empty for another load, and assumes the seller has restocked by then. Quantum time uses the ship's standard drive. It leaves out fuel, jump tunnels, refuelling and trouble."),
       h("p", {}, "It doesn't check whether your ship can land there or which container sizes it takes."),
       h("p", {}, "Lawful means UEX lists the place under the United Empire of Earth. That includes the gateways in Pyro, and leaves out outlaw places in Stanton such as Grim HEX.")));

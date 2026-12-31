@@ -31,7 +31,7 @@ Without Docker: `python3 service.py` (Python 3.9 or newer). Only the Live page n
   or you type in a quote. It also suggests a method for your load, and how to set the job up.
 - **Locations**: search by service ("refinery", "ground vehicles") or by place, moon or shop, and see what each location has. Filter by
   major stations, planets and moons, or Lagrange points.
-- **Trade**: the most profitable cargo runs for your ship, cargo space and budget, per run and per hour. Buy and sell anywhere, in one solar system, around one planet, or at one place, and only at cities, Lagrange stations, other stations or surfaces, in lawful or lawless space. Load a route into the Live page and it follows you from buying to selling.
+- **Trade**: the most profitable cargo runs for your ship, cargo space and budget, per run and per hour. Search for a cargo by name or type. Buy and sell anywhere, in one solar system, around one planet, or at one place, and only at cities, Lagrange stations, other stations or surfaces, in lawful or lawless space. Load up to six routes into the Live page: it works out the best order of stops that fits your hold, and follows you from buying to selling. The contract you track joins the plan when its objective names a place, and you can add other mission cargo by hand.
 - **Live**: your own game as you play. Where you are, your balance and tracked contract, drawn dials for your ship (hull, each shield,
   G-force, heading, height, fuel, boost, weapons,
   countermeasures and warning lamps) and your health, with the nearest services, the best
