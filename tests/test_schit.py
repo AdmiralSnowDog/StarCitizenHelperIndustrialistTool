@@ -330,11 +330,11 @@ def pb(*fields):
     return out
 
 
-def frame(sequence=1, path=("Stanton", "Hurston", "Everus Harbor"), balance=5000, contract=None, ship="RSI Hauler", state=3):
+def frame(sequence=1, path=("Stanton", "Hurston", "Everus Harbor"), balance=5000, contract=None, ship="RSI Hauler", state=3, vitals=(), around=None, crime=0, fuel=(0.5,), kind=1, clock=0):
     where = pb(*[(1, pb((1, "x"), (2, p))) for p in path], (3, True))
-    actor = pb((1, pb((1, pb((1, 50.0), (2, 100.0))))), (2, pb((1, 3), (4, balance), (6, where), *([(7, contract)] if contract else []))))
-    vehicle = pb((2, pb((1, ship or ""), (4, 1), (8, pb((3, pb((1, 120.0), (2, 0.5))))), (10, pb((1, 0.25))), (99, "new in a later version"))))
-    return pb((1, pb((1, sequence))), (9, pb((1, state))), (6, actor), *([(3, vehicle)] if ship else []))
+    actor = pb((1, pb((1, pb((1, 50.0), (2, 100.0))), *vitals)), (2, pb((1, 3), (4, balance), (6, where), (8, crime), *([(7, contract)] if contract else []))), *([(3, around)] if around is not None else []))
+    vehicle = pb((2, pb((1, ship or ""), (4, kind), (8, pb((3, pb((1, 120.0), *enumerate(fuel, 2))))), (10, pb((1, 0.25))), (99, "new in a later version"))))
+    return pb((1, pb((1, sequence), (2, clock))), (9, pb((1, state))), (6, actor), *([(3, vehicle)] if ship else []))
 
 
 class Live(unittest.TestCase):
@@ -355,6 +355,34 @@ class Live(unittest.TestCase):
         self.assertEqual((self.game.snapshot()["now"]["ship"], self.game.snapshot()["now"]["balance"], self.game.snapshot()["flown"]), (None, -3, "RSI Hauler"))
         with self.assertRaises(ValueError):
             live.read(frame()[:-3], live.FRAME)
+
+    def alerts(self, **said):
+        self.game.hear(frame(**said))
+        return [(a["what"], a["urgent"], a["text"]) for a in self.game.snapshot()["now"]["alerts"]]
+
+    def test_alerts(self):
+        gauge = lambda now: pb((1, now), (2, 100.0))
+        self.assertEqual(self.alerts(), [])
+        self.assertEqual(self.alerts(fuel=(0.26, 0.26), vitals=[(3, gauge(26.0)), (4, gauge(26.0))]), [])
+        self.assertEqual(self.alerts(fuel=(0.25, 0.1)), [("quantum", True, "Quantum fuel is at 10%"), ("hydrogen", False, "Hydrogen fuel is at 25%")])
+        self.assertEqual(self.alerts(vitals=[(3, gauge(20.0)), (4, pb((2, 100.0)))]), [("water", True, "Water is at 0%"), ("food", False, "Food is at 20%")], "a zero isn't sent")
+        self.assertEqual(self.alerts(fuel=(0.0,), kind=2), [], "a ground vehicle has no hydrogen")
+        self.assertEqual(self.alerts(crime=2), [("crime", False, "CrimeStat 2")])
+        self.assertEqual(self.alerts(crime=2, state=1), [], "in the menus")
+
+    def test_a_contract_running_out(self):
+        clock = 1_800_000_000_000  # the game's own clock counts, not this computer's
+        ends = lambda seconds: self.alerts(clock=clock, contract=pb((1, seconds + 5000), (2, pb((2, "Haul"), (7, clock + seconds * 1000)))))
+        self.assertEqual((ends(601), ends(0), ends(-60)), ([], [], []))
+        self.assertEqual(ends(600), [("contract", False, "Your contract runs out in 10 min")])
+        self.assertEqual(ends(180), [("contract", True, "Your contract runs out in 3 min")])
+        self.assertEqual(ends(59), [("contract", True, "Your contract runs out in less than a minute")])
+        self.assertEqual(self.alerts(clock=clock, contract=pb((1, 1), (2, pb((2, "No limit"))))), [])
+
+    def test_breathable_air(self):
+        for around, breathable in ((None, None), (pb((3, True)), True), (pb((1, -60.0)), False), (b"", False)):
+            self.game.hear(frame(around=around))
+            self.assertIs(self.game.snapshot()["now"]["breathable"], breathable)
 
     def test_a_contract_is_sent_once_for_each_revision(self):
         title = lambda: (self.game.snapshot()["now"]["contract"] or {}).get("title")
@@ -498,6 +526,12 @@ class Live(unittest.TestCase):
             got = service.live_nearby()
             self.assertEqual((got["here"]["place"]["name"], got["trade"]["ship"]["name"], got["trade"]["scope"]), ("Everus Harbor", "Hauler", "here"))
             self.assertEqual([(r["scu"], r["limit"], r["profit"]) for r in got["trade"]["items"]], [(20, "budget", 100)])
+            self.assertEqual([s["name"] for s in got["ships"]], ["Hauler", "Odd"])
+            ship = lambda picked: (service.live_nearby(picked)["trade"]["ship"] or {}).get("name")
+            self.assertEqual((ship("8"), ship("99")), ("Odd", "Hauler"), "a picked ship beats the one you flew")
+            self.game.forget()
+            self.game.hear(frame(ship=None, balance=200))
+            self.assertEqual((ship(None), ship("7"), len(service.live_nearby("7")["trade"]["items"])), (None, "Hauler", 1), "routes before you sit in a ship")
             self.game.hear(frame(2, state=1))
             self.assertEqual(service.live_nearby(), {"playing": False})
 

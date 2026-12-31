@@ -33,7 +33,9 @@ Without Docker: `python3 service.py` (Python 3.9 or newer). Only the Live page n
   major stations, planets and moons, or Lagrange points.
 - **Trade**: the most profitable cargo runs for your ship, cargo space and budget, per run and per hour.
 - **Live**: your own game as you play. Where you are, your ship, balance and tracked contract, with the nearest services, the best
-  trades from there and the blueprints the contract can award. Setup is below.
+  trades from there and the blueprints the contract can award. Pick a ship to see its trades before you call it up. It warns you when fuel, food or water is low, when your tracked contract
+  is about to run out, and when you have a CrimeStat. A large sign says whether the air around you is safe without a helmet; the game
+  doesn't share whether your helmet is on. Setup is below.
 - **Halo maps**: Aaron Halo (Stanton), Glaciem Ring and Keeger Belt (Nyx), and Akiro Cluster (Pyro).
 - **Looks**: a light mode, and nineteen dark styles: Captain Hober (what new visitors get), Origin, RSI, Anvil, Drake, LCARS, Star Wars, Aliens, Outland, 2001 / 2010, Silent Running, The Matrix, Akira, Robotech, Robotech Genesis, Cowboy Bebop, Blade Runner, Terminator and Battle Beyond the Stars. "Set as default" makes the page always open in that look; without one it opens in the last look used. Both are remembered per browser.
 

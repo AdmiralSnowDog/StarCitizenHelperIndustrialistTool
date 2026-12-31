@@ -337,18 +337,19 @@ def live_state(tablet):
     return {**live.GAME.snapshot(), "tablet": tablet, **({} if tablet else {"address": saved["address"], "ready": bool(saved["passphrase"]), "tablets": len(saved["tablets"])})}
 
 
-def live_nearby():
-    """What SCHIT can say about where you are, what you fly, what you can spend and the contract you track."""
+def live_nearby(picked=None):
+    """What SCHIT can say about where you are, what you can spend, the contract you track, and the ship you picked or else last flew."""
     said = live.GAME.snapshot()
     now = said["now"]
     if not now or not now["playing"]:
         return {"playing": False}
-    data, out = trade.load(), {"playing": True, "here": None, "nearest": [], "trade": None, "contract": None, "services": {k: v[0] for k, v in guide.SERVICES.items()}}
+    data, out = trade.load(), {"playing": True, "here": None, "nearest": [], "trade": None, "contract": None, "ships": [], "services": {k: v[0] for k, v in guide.SERVICES.items()}}
     if data:
         here = nearby.locate(data, now["where"])
         out["here"] = here and {k: here[k] for k in ("system", "label", "place")}
         out["nearest"] = nearby.nearest(data, here)
-        flown = said["flown"] and nearby.ship(data, said["flown"])
+        out["ships"] = [{k: s[k] for k in ("id", "name", "scu")} for s in data["ships"]]
+        flown = next((s for s in data["ships"] if str(s["id"]) == picked), None) or said["flown"] and nearby.ship(data, said["flown"])
         start, scope = nearby.sellers(data, here)
         if flown and start and now["balance"] > 0:
             speed, spool = (flown["speed"], flown["spool"]) if flown["speed"] else trade.usual_speed(data)
@@ -478,7 +479,7 @@ class Handler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         if url.path in ("/api/live", "/api/live/nearby"):
             self.may_see_live()
-            return self.reply(200, live_state(self.tablet) if url.path == "/api/live" else live_nearby())
+            return self.reply(200, live_state(self.tablet) if url.path == "/api/live" else live_nearby(parse_qs(url.query).get("ship", [None])[0]))
         if url.path.startswith("/api/"):
             return self.reply(200, answer(url.path, {k: v[0] for k, v in parse_qs(url.query).items()}))
         if url.path not in FILES:

@@ -38,9 +38,22 @@ function state(s) {
   ];
 }
 
+/* The game doesn't share whether the helmet is on, only whether the air around you is safe without one. */
+const air = (safe) => (safe == null ? [] : [h("p", { class: `air ${safe ? "safe" : "unsafe"}` }, h("strong", {}, safe ? "Air is safe" : "No breathable air"),
+  h("span", {}, safe ? "Check your helmet before you step outside" : "Put your helmet on"))]);
+
+const warnings = (list, refuel) => (list.length ? [h("ul", { class: "alerts" }, list.map((a) => h("li", { class: a.urgent && "urgent" }, h("strong", {}, a.urgent ? "Urgent: " : "Warning: "), a.text,
+  ["quantum", "hydrogen"].includes(a.what) && refuel && (refuel.here ? [". You can refuel here, at ", link("location", refuel.id, refuel.name)] : [". Nearest refuel: ", link("location", refuel.id, refuel.name)]))))] : []);
+
+/* Redraws a part only when it has changed, so a screen reader doesn't repeat it every second. */
+function redraw(part, about, nodes) {
+  const now = JSON.stringify(about);
+  if (part.shows !== now) { part.shows = now; part.replaceChildren(...nodes); }
+}
+
 function advice(a) {
   if (!a?.playing) return [];
-  const c = a.contract, t = a.trade, spot = (p) => (p.spot ? link("location", p.spot, p.name) : p.name);
+  const c = a.contract;
   return [
     c && [h("h2", {}, "Blueprints it can award"), c.blueprints.length ? h("ul", {}, c.blueprints.map((b) => h("li", {}, link("blueprint", b.id, b.name), b.chance != null && ` (up to ${+(b.chance * 100).toFixed(1)}%)`))) :
       h("p", {}, "The game data lists none for this contract."),
@@ -49,27 +62,51 @@ function advice(a) {
     a.nearest.length ? table([["What", (n) => a.services[n.service]], ["Where", (n) => link("location", n.id, n.name)], ["Around", (n) => n.near],
       ["Distance", (n) => (n.here ? "You're here" : n.distance ? `${num(Math.round(n.distance))} Gm` : "Same area"), 1]], a.nearest) :
       h("p", {}, a.here ? "SCHIT doesn't know how far this place is from others." : "The game hasn't named your location."),
-    t && [h("h2", {}, "Best trades from here"),
+  ];
+}
+
+function trades(t) {
+  const spot = (p) => (p.spot ? link("location", p.spot, p.name) : p.name);
+  return [
       t.items.length ? [h("p", { class: "soft" }, `In a ${t.ship.name} (${num(t.ship.scu)} SCU) with your whole balance, loading up ${t.scope === "here" ? "right here" : "nearby"}. Legal goods only.`),
         table([["Cargo", (r) => r.goods], ["Buy at", (r) => spot(r.from)], ["Sell at", (r) => spot(r.to)], ["Load", (r) => `${num(r.scu)} SCU`, 1], ["Cost", (r) => num(r.cost), 1],
           ["Profit per run", (r) => num(r.profit), 1], ["Per hour, about", (r) => h("strong", {}, num(r.hour)), 1]], t.items),
         h("p", { class: "small soft" }, "It can't see what is already in your hold. ", h("a", { href: `#/trade?ship=${t.ship.id}&budget=${t.budget}` }, "Open the full Trade page"))] :
-        h("p", {}, !t.ship ? "Sit in your cargo ship once, and routes for it appear here." : !t.scope ? "There's no trade terminal around here." : "Nothing here turns a profit with your balance and ship.")],
+        h("p", {}, !t.ship ? "Pick a ship to see its routes, or sit in one and it's used by itself." : !t.scope ? "There's no trade terminal around here." : "Nothing here turns a profit with your balance and ship."),
   ];
 }
+
+/* The ship picked for the trade list, remembered by this browser. */
+let chosen = null;
+const picked = () => { if (chosen == null) { try { chosen = localStorage.getItem("schit-live-ship") || ""; } catch { chosen = ""; } } return chosen; };
+const remember = (id) => { chosen = id; try { localStorage.setItem("schit-live-ship", id); } catch { /* private window: lasts until the tab closes */ } };
 
 const words = { waiting: "Waiting for the game", refused: "The game refused the connection", connected: "In the menus", off: "Not set up yet" };
 
 export async function showLive() {
-  const top = h("div", {}), bottom = h("div", {}), line = h("p", { role: "status" }), setup = h("div", {});
-  const page = h("div", {}, h("h1", {}, "Live"), line, top, bottom, setup);
-  let key = "", asked = 0, setupFor = "";
+  const top = h("div", {}), bottom = h("div", {}), line = h("p", { role: "status" }), setup = h("div", {}), breath = h("div", { role: "status" }), alarm = h("div", { role: "status" });
+  // The ship list stays put while the rest is redrawn, or it would close as you choose.
+  const ship = h("select", { onchange: () => { remember(ship.value); asked = 0; tick(); } }), routes = h("div", {});
+  const market = h("section", { hidden: true }, h("h2", {}, "Best trades from here"), h("div", { class: "filters" }, h("label", {}, "Ship", ship)), routes);
+  const showTrades = (a) => {
+    market.hidden = !a?.trade;
+    if (market.hidden) return;
+    if (!ship.options.length) {
+      ship.append(...[["", "The ship I last flew"], ...a.ships.map((s) => [s.id, `${s.name} (${num(s.scu)} SCU)`])].map(([value, name]) => h("option", { value }, name)));
+      ship.value = picked();
+      if (ship.selectedIndex < 0) ship.value = "";
+    }
+    routes.replaceChildren(...trades(a.trade).flat(9).filter(Boolean));
+  };
+  const page = h("div", {}, h("h1", {}, "Live"), line, breath, alarm, top, bottom, market, setup);
+  let key = "", asked = 0, setupFor = "", refuel = null;
+  const warn = (now) => { redraw(breath, now?.breathable, air(now?.breathable)); redraw(alarm, now && [now.alerts, refuel], warnings(now?.alerts || [], refuel)); };
 
   const tick = async () => {
     let s;
     try { s = await api("live"); } catch (e) {
       const unpaired = e.message.includes("paired");
-      top.replaceChildren(); bottom.replaceChildren(); key = "";
+      top.replaceChildren(); bottom.replaceChildren(); showTrades(null); key = ""; refuel = null; warn(null);
       line.textContent = unpaired ? "This device isn't paired yet. On the computer SCHIT runs on, open Live and press “Show a code”." : e.message;
       if (unpaired && setupFor !== "pair") {
         setupFor = "pair";
@@ -82,12 +119,15 @@ export async function showLive() {
     const playing = s.now?.playing;
     line.className = playing ? "good" : "soft";
     line.textContent = playing ? "Connected to the game" : s.problem || words[s.status];
+    warn(playing ? s.now : null);
     top.replaceChildren(...(playing ? state(s).flat(9).filter(Boolean) : []));
-    const next = playing ? JSON.stringify([s.now.where, s.flown, s.now.balance, s.now.contract?.id, s.now.contract?.title]) : "";
-    if (!next) { bottom.replaceChildren(); key = ""; }
+    const next = playing ? JSON.stringify([s.now.where, s.flown, s.now.balance, s.now.contract?.id, s.now.contract?.title, picked()]) : "";
+    if (!next) { bottom.replaceChildren(); showTrades(null); key = ""; refuel = null; }
     else if (next !== key && Date.now() - asked > 3000) {
-      asked = Date.now();
-      try { bottom.replaceChildren(...advice(await api("live/nearby")).flat(9).filter(Boolean)); key = next; } catch { /* the next tick tries again */ }
+      const mine = asked = Date.now();
+      try { const a = await api("live/nearby", { ship: picked() });
+        if (asked !== mine) return; // another ship was picked meanwhile
+        bottom.replaceChildren(...advice(a).flat(9).filter(Boolean)); showTrades(a); key = next; refuel = a.nearest?.find((n) => n.service === "refuel"); warn(s.now); } catch { /* the next tick tries again */ }
     }
     const want = s.tablet ? "none" : `${s.ready}${s.address}${s.tablets}`;
     if (want !== setupFor && !setup.contains(document.activeElement)) { setupFor = want; setup.replaceChildren(...(s.tablet ? [] : controls(s))); }

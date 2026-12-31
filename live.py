@@ -29,12 +29,14 @@ ADDRESS = os.environ.get("SCHIT_GAME", "127.0.0.1:2942")
 FROZEN = 5         # seconds without a new frame before what we have counts as old
 CODE_LASTS = 300
 GUESSES = 5
+LOW, VERY_LOW = 25, 10       # percent of fuel, food or water left
+SOON, VERY_SOON = 600, 180    # seconds left on the tracked contract
 
 # The parts of a frame SCHIT uses, by field number: (name, kind). A dict is a message; a list holds what repeats.
 NAME = {1: ("id", "text"), 2: ("name", "text")}
 GAUGE = {1: ("current", "float"), 2: ("max", "float")}
 FRAME = {
-    1: ("header", {1: ("sequence", "int")}),
+    1: ("header", {1: ("sequence", "int"), 2: ("clock", "int")}),
     3: ("vehicle", {2: ("state", {
         1: ("name", "text"), 2: ("class", "text"), 4: ("type", "int"), 11: ("health", "float"),
         8: ("flight", {1: ("state", {1: ("landed", "bool")}), 3: ("instruments", {1: ("speed", "float"), 2: ("hydrogen", "float"), 3: ("quantum", "float")})}),
@@ -50,6 +52,7 @@ FRAME = {
                 1: ("id", "text"), 2: ("title", "text"), 3: ("giver", "text"), 4: ("objective", {1: ("text", "text")}),
                 5: ("done", "int"), 6: ("total", "int"), 7: ("ends", "int")})}),
         }),
+        3: ("around", {3: ("breathable", "bool")}),
     }),
     9: ("game", {1: ("state", "int"), 2: ("menu", "bool")}),
 }
@@ -105,10 +108,27 @@ def read(data, shape):
     return out
 
 
+def alerts(now, clock):
+    """What needs attention, most urgent first. `clock` is the game's time in milliseconds, the one contracts end by."""
+    found, ship, body, contract = [], now["ship"], now["body"] or {}, now["contract"]
+    gauges = [("food", "Food", body.get("food")), ("water", "Water", body.get("water"))]
+    if ship and ship["flies"]:  # a ground vehicle's hydrogen always reads 0
+        gauges = [("quantum", "Quantum fuel", ship["quantum"]), ("hydrogen", "Hydrogen fuel", ship["hydrogen"]), *gauges]
+    for what, name, share in gauges:
+        if share is not None and round(share * 100) <= LOW:
+            found.append({"what": what, "urgent": round(share * 100) <= VERY_LOW, "text": f"{name} is at {round(share * 100)}%"})
+    left = (contract["ends"] - clock) / 1000 if contract and contract["ends"] else 0
+    if 0 < left <= SOON:
+        found.append({"what": "contract", "urgent": left <= VERY_SOON, "text": f"Your contract runs out in {f'{int(left // 60)} min' if left >= 60 else 'less than a minute'}"})
+    if now["crime"]:
+        found.append({"what": "crime", "urgent": False, "text": f"CrimeStat {now['crime']}{' in ' + now['law'] if now['law'] else ''}"})
+    return sorted(found, key=lambda a: not a["urgent"])
+
+
 def simplify(frame, contract):
     """What the page shows. Protocol Buffers leaves out zeros, so a missing number inside a part that is there means 0."""
     actor, ship = frame.get("actor"), frame.get("vehicle", {}).get("state")
-    out = {"playing": frame.get("game", {}).get("state") == IN_GAME and actor is not None, "where": [], "ship": None, "body": None, "contract": None}
+    out = {"playing": frame.get("game", {}).get("state") == IN_GAME and actor is not None, "where": [], "ship": None, "body": None, "contract": None, "breathable": None, "alerts": []}
     if actor is None:
         return out
     state, vitals = actor.get("state", {}), actor.get("vitals", {})
@@ -116,6 +136,8 @@ def simplify(frame, contract):
     out.update(where=[p.get("name", "") for p in location.get("path", []) if p.get("name")], law=location.get("law", {}).get("name"),
                armistice=location.get("armistice", False), balance=state.get("balance", 0), crime=state.get("crime", 0), seated=state.get("moving") == SEATED)
     out["body"] = {k: min(1, max(0, g.get("current", 0) / g["max"])) for k, g in vitals.items() if g.get("max")}
+    if "around" in actor:  # the air where the player stands. The game doesn't say whether the helmet is on.
+        out["breathable"] = actor["around"].get("breathable", False)
     if ship is not None:
         flight = ship.get("flight", {})
         dials, travel = flight.get("instruments"), ship.get("travel", {})
@@ -127,6 +149,8 @@ def simplify(frame, contract):
     if contract and "contract" in state:
         out["contract"] = {"id": contract.get("id", ""), "title": contract.get("title", ""), "giver": contract.get("giver", ""), "objective": contract.get("objective", {}).get("text", ""),
                            "done": contract.get("done", 0), "total": contract.get("total", 0), "ends": contract.get("ends")}
+    if out["playing"]:
+        out["alerts"] = alerts(out, frame.get("header", {}).get("clock") or time.time() * 1000)
     return out
 
 

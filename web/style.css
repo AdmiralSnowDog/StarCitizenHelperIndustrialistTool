@@ -261,6 +261,12 @@ tr.pick { cursor: pointer; }
 .gauge { display: grid; grid-template-columns: 1fr auto; gap: .2rem; }
 .gauge span { color: var(--soft); }
 .gauge meter { grid-column: 1 / -1; width: 100%; height: 14px; }
+.air { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem 1rem; max-width: none; margin: 1rem 0; padding: .8rem 1rem; border: 3px solid var(--good); color: var(--good); }
+.air strong { font: var(--weight) 2rem/1.1 var(--head); }
+.air.unsafe, .alerts .urgent { background: var(--warn); border-color: var(--warn); color: var(--page); }
+.alerts { list-style: none; margin: 1rem 0; padding: 0; display: grid; gap: .5rem; }
+.alerts li { padding: .5rem 1rem; border: 2px solid var(--warn); }
+.alerts .urgent a { color: inherit; }
 .good { color: var(--good); } .warn { color: var(--warn); }
 .results { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr)); gap: 1.6rem 2.2rem; margin-top: 1.2rem; }
 .results ul { list-style: none; margin: 0; padding: 0; }
