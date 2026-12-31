@@ -415,11 +415,23 @@ function where() {
   return { page, id: decodeURIComponent(rest.join("/")), args: Object.fromEntries(new URLSearchParams(query || "")) };
 }
 
+/* The Trade tab goes back to your last search, until this browser tab closes. On the Trade page itself it starts a new one. */
+const tabs = [...document.querySelectorAll("nav a")].map((a) => [a, a.getAttribute("href")]);
+let search = "";
+try { search = sessionStorage.getItem("schit-trade") || ""; } catch { /* private window: lasts until the page reloads */ }
+
 async function show() {
   const mine = ++turn, { page, id, args } = where();
   const focus = document.activeElement?.id, at = document.activeElement?.selectionStart;
   const section = { blueprint: "blueprints", mission: "missions", ore: "ores", place: "ores", location: "locations" }[page] || page;
-  document.querySelectorAll("nav a").forEach((a) => (a.getAttribute("href") === `#/${section}` ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
+  if (page === "trade") {
+    search = location.hash;
+    try { sessionStorage.setItem("schit-trade", search); } catch { /* as above */ }
+  }
+  for (const [a, home] of tabs) {
+    if (home === `#/${section}`) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+    if (home === "#/trade") a.setAttribute("href", page === "trade" ? home : search || home);
+  }
   if (page !== "search" && document.activeElement !== box) box.value = "";
   if (page === "search" && document.activeElement !== box) box.value = args.q || "";
   let view;
