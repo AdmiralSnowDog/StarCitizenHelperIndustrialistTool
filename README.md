@@ -33,7 +33,7 @@ Without Docker: `python3 service.py` (Python 3.9 or newer). Only the Live page n
   major stations, planets and moons, or Lagrange points.
 - **Trade**: the most profitable cargo runs for your ship, cargo space and budget, per run and per hour. Search for a cargo by name or type. Buy and sell anywhere, in one solar system, around one planet, or at one place, and only at cities, Lagrange stations, other stations or surfaces, in lawful or lawless space. Load up to six routes into the Live page: it works out the best order of stops that fits your hold, and follows you from buying to selling. The contract you track joins the plan when its objective names a place, and you can add other mission cargo by hand.
 - **Live**: your own game as you play. Where you are, your balance and tracked contract, drawn dials for your ship (hull, each shield,
-  landing gear, flight mode, doors, headlights, anything set unusually such as G-safe off, G-force, heading, height, fuel, quantum drive, boost, weapons,
+  landing gear, flight mode, VTOL, doors, headlights, LAMP night vision (and whether the ship has it), which systems have power, the flight assists, missile mode, a turret's guns when you're in one, anything set unusually such as G-safe off, G-force, heading, height, fuel, quantum drive, boost, weapons,
   countermeasures and warning lamps) and your health, temperature and surroundings, with the nearest services, the best
   trades from there and the blueprints the contract can award. While you scan or mine, it lists the rocks around you and the number each shows on your scanner. A switch at the top turns telemetry off and on without forgetting the passphrase. Look up any ship by name to compare it with yours, including whether its shield is one bubble or four sides, or open a player's public RSI page from their handle. It graphs your balance this session, with what you
   earned and spent, when and where. An hour away from the game, or restarting SCHIT, starts a new session. Pick a ship to see its trades before you call it up. It warns you of a stall, when fuel, food or water is low, when your tracked contract
@@ -65,7 +65,8 @@ The Wi-Fi connection is plain HTTP, so use it only at home. Never open port 8771
 
 ### What it does with your data
 
-It only reads: it can't press anything in the game. Live data is held in memory, never written down, and goes only to this computer and the devices
+It only reads, unless you turn on **Enable Send Commands** on the Live page and set **Game Telemetry Actions** to **Yes** in the game's options. Then
+clicking a ship indicator, such as G-safe, gear or doors, presses that control in your game: once for each click, never by itself, and only from this computer. Live data is held in memory, never written down, and goes only to this computer and the devices
 you pair. It isn't sent to the author, RSI or your guild. SCHIT saves the passphrase, the game's address and a fingerprint of each paired device,
 in its own data folder. "Disconnect and forget the passphrase" and "Unpair every device" on the Live page delete them.
 For help or a privacy question, open an issue on this repo.

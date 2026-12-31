@@ -1,0 +1,9 @@
+{
+  "about": "Ships with LAMP, the cockpit's light amplification. The game only says whether it's on, not whether a ship has it.",
+  "source": "https://starcitizen.tools/LAMP",
+  "updated": "2026-12-06",
+  "ships": ["Avenger", "Eclipse", "Gladius", "Retaliator", "Sabre", "Arrow", "Gladiator", "Hawk", "Hornet", "Hurricane", "F8C", "Pisces", "Terrapin", "San'tok",
+    "MOLE", "MOTH", "MPUV", "Defender", "Mustang", "Nomad", "Ares", "Intrepid", "Buccaneer", "Cutlass", "Golem", "Marauder", "Vulture", "Blade", "Glaive", "Prowler", "Scythe",
+    "L-21", "L-22", "P-52", "P-72", "Razor", "Fury", "Guardian", "Fortune", "Prospector", "Reliant", "300i", "315p", "325a", "350r", "85X", "M80", "X1",
+    "Aurora Mk I", "Salvation", "Scorpius", "Skylark"]
+}

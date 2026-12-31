@@ -415,9 +415,9 @@ def pb(*fields):
     return out
 
 
-def frame(sequence=1, path=("Stanton", "Hurston", "Everus Harbor"), balance=5000, contract=None, ship="RSI Hauler", state=3, vitals=(), around=None, crime=0, fuel=(0.5,), kind=1, clock=0, dials=(), more=(), settings=None, weapons=None, seat=0, shaker=0.0):
+def frame(sequence=1, path=("Stanton", "Hurston", "Everus Harbor"), balance=5000, contract=None, ship="RSI Hauler", state=3, vitals=(), around=None, crime=0, fuel=(0.5,), kind=1, clock=0, dials=(), more=(), settings=None, weapons=None, seat=0, shaker=0.0, chair="", role=0):
     where = pb(*[(1, pb((1, "x"), (2, p))) for p in path], (3, True))
-    actor = pb((1, pb((1, pb((1, 50.0), (2, 100.0))), *vitals)), (2, pb((1, 3), (4, balance), (5, seat), (6, where), (8, crime), *([(7, contract)] if contract else []))), *([(3, around)] if around is not None else []))
+    actor = pb((1, pb((1, pb((1, 50.0), (2, 100.0))), *vitals)), (2, pb((1, 3), (4, balance), (5, seat), (2, role), (3, chair), (6, where), (8, crime), *([(7, contract)] if contract else []))), *([(3, around)] if around is not None else []))
     vehicle = pb((2, pb((1, ship or ""), (4, kind), (8, pb((3, pb((1, 120.0), *enumerate(fuel, 2), *dials)), (1, pb((1, False), (2, 3))), *([(2, settings)] if settings else []))), (10, pb((1, 0.25))), *more, (99, "new in a later version"))))
     return pb((1, pb((1, sequence), (2, clock))), (9, pb((1, state))), (6, actor), *([(3, vehicle)] if ship else []), *([(4, weapons)] if weapons else []), *([(7, pb((5, shaker)))] if shaker else []))
 
@@ -504,9 +504,22 @@ class Live(unittest.TestCase):
             return self.game.snapshot()["now"]["ship"]
         self.assertEqual((ship()["unusual"], ship()["unpowered"], ship()["drive"]["state"]), ([], [], None), "nothing sent, nothing claimed")
         self.assertEqual(ship([(3, on), (4, on), (7, off), (8, on)], [(3, 1), (4, 3)])["unusual"], [], "the everyday state")
-        self.assertEqual(ship([(3, off), (4, off), (7, on), (8, b""), (19, True)], [(3, 3), (4, 2)], pb((1, pb((8, True)))))["unusual"], ["vtol", "shape", "limiter", "night", "gimbals", "gravity-off", "gsafe-off"], "an assist that can't be used isn't off")
+        self.assertEqual(ship([(3, off), (4, off), (7, on), (8, b""), (19, True)], [(3, 3), (4, 2)], pb((1, pb((8, True)))))["unusual"], ["shape", "limiter", "gimbals", "gravity-off", "gsafe-off"], "an assist that can't be used isn't off")
         self.assertEqual(ship(more=[(9, pb((1, True), (2, True), (4, True), (5, True), (7, True)))])["unpowered"], ["Weapons", "Shields"])
+        power = lambda *on: {p["name"]: p["on"] for p in ship(more=[(9, pb(*((n, True) for n in on)))])["power"]}
+        self.assertEqual((ship()["power"], power(1, 8)["Shields"], power(1)["Shields"], "Gravity" in power(1), power(1, 6)["Gravity"]), ([], True, False, False, True), "a ship may have no gravity generator")
         self.assertEqual([ship(more=[(6, pb((1, o), (2, 2)))])["doors"] for o in (1, 2)], ["open", "locked"])
+
+    def test_vtol_and_lamp(self):
+        def ship(name, night=False, **kw):
+            self.game.hear(frame(ship=name, settings=pb((1, pb((1, True))), (19, night)), **kw))
+            now = self.game.snapshot()["now"]["ship"]
+            return now["vtol"], now["night"]
+        self.assertEqual([ship(n)[1] for n in ("RSI Hermes", "Drake Cutlass Black", "RSI Aurora Mk I MR", "RSI Aurora Mk II", "Drake Command Module")], ["none", "off", "off", "none", "none"])
+        self.assertEqual([ship("New Ship", lit)[1] for lit in (False, True, False)], ["none", "on", "off"], "the game knows better than the list")
+        self.assertEqual([ship("RSI Hermes", more=[(8, pb((1, pb((3, v))), (2, pb((1, pb((1, True)))))))])[0] for v in (1, 2, 3, 4)], ["up", "lowering", "down", "raising"])
+        self.assertEqual(ship("RSI Hermes")[0], "none", "not sent isn't off")
+        self.assertEqual(ship("Rover", True, kind=2), (None, None), "a ground vehicle")
 
     def test_the_quantum_drive(self):
         self.game.hear(frame(more=[(13, pb((1, 4), (2, 1.0), (4, pb((1, "x"), (2, "Crusader"))), (5, 90.0)) + bytes([6 << 3 | 1]) + struct.pack("<d", 2.5e10))]))
@@ -546,6 +559,13 @@ class Live(unittest.TestCase):
         self.assertEqual((at("Stanton System", "Ita", method="Vehicle")["items"], at("Pyro System", "Ita")["items"], at()), ([], [], None))
         self.game.hear(frame(seat=7))
         self.assertEqual(self.game.snapshot()["now"]["seat"], "mining")
+        self.game.hear(frame(2, seat=5))
+        now = self.game.snapshot()["now"]
+        self.assertEqual((now["missiles"], now["seat"]), (True, None), "missile mode isn't a mining seat")
+        with mock.patch.object(live, "GAME", self.game), mock.patch.object(service, "loaded_runs", lambda *_: None), mock.patch.object(trade, "load", lambda: {"craft": [{"game": "RSI Hauler", "missiles": 16}]}):
+            self.assertEqual(service.live_state(False)["stock_missiles"], 16)
+            self.game.hear(frame(3, ship=None))
+            self.assertIsNone(service.live_state(False)["stock_missiles"])
 
     def test_session_earnings(self):
         clock, n = [1000.0], [0]
@@ -748,6 +768,82 @@ class Live(unittest.TestCase):
         self.assertFalse(worker.is_alive())
         self.assertEqual(self.game.connect("127.0.0.1:1", "x"), ("waiting", None))
 
+    @unittest.skipUnless(live.grpc, "needs grpcio")
+    def test_pressing_a_control(self):
+        from concurrent import futures
+        grpc, pressed, reply = live.grpc, [], [pb((1, 1))]
+
+        def trigger(request, context):
+            pressed.append((live.read(request, {1: ("action", "text"), 2: ("hold", "int")}), dict(context.invocation_metadata()).get("authorization")))
+            if reply[0] is None:
+                context.abort(grpc.StatusCode.PERMISSION_DENIED, "off")
+            return reply[0]
+
+        class Service(grpc.GenericRpcHandler):
+            def service(self, details):
+                return grpc.unary_unary_rpc_method_handler(trigger) if details.method == live.PRESS else None
+
+        server = grpc.server(futures.ThreadPoolExecutor(2), handlers=[Service()])
+        port = server.add_insecure_port("127.0.0.1:0")
+        server.start()
+        self.addCleanup(server.stop, 0)
+        saved = {"address": f"127.0.0.1:{port}", "passphrase": "open sesame", "tablets": [], "commands": False}
+        with mock.patch.object(live, "settings", lambda: dict(saved)):
+            self.game.hear(frame())
+            self.assertIn("Enable Send Commands", self.game.press("gsafe", "off"), "off until the player turns it on")
+            saved["commands"] = True
+            for bad in (("eject", "on"), ("gear", "sideways"), ("v_self_destruct", ""), ("night", "None")):
+                self.assertIn("can't press", self.game.press(*bad))
+            self.game.hear(frame(2, ship=None))
+            self.assertIn("controls", self.game.press("gsafe", "off"), "on foot")
+            self.game.hear(frame(3, state=1))
+            self.assertIn("controls", self.game.press("gsafe", "off"), "in the menus")
+            self.assertEqual(pressed, [], "none of those reached the game")
+            self.game.hear(frame(4))
+            self.assertIsNone(self.game.press("gsafe", "off"))
+            self.assertEqual(pressed, [({"action": "v_ifcs_gsafe_off"}, "Bearer open sesame")])
+            for answer, words in ((pb((1, 7)), "blocking"), (pb((1, 3)), "where you are"), (b"", "didn't say"), (None, "Game Telemetry Actions")):
+                reply[0] = answer
+                self.assertIn(words, self.game.press("gear", "down"))
+            self.assertEqual(len(pressed), 5, "one press each, never a second try")
+            server.stop(0).wait()
+            self.assertIn("didn't answer", self.game.press("gear", "down"))
+
+    def test_only_safe_commands(self):
+        names = [a for to in live.COMMANDS.values() for a in to.values()]
+        self.assertFalse([a for a in names if re.search("eject|destruct|exit|jettison|toggle|cycle|emote|power", a)])
+        self.assertEqual(len(names), len(set(names)))
+
+    def test_in_a_turret(self):
+        guns = lambda left=(): pb((4, pb((1, "KLWE_LaserRepeater_S5_1000000000001"), (2, True), (3, True))), (5, pb((1, 1), *left)), (5, pb((1, 2))))
+        now = lambda: self.game.snapshot()["now"]
+        self.game.hear(frame(weapons=guns()))
+        self.assertEqual((now()["turret"], now()["weapons"]["decoys"]), (False, 0), "a pilot really has run out")
+        hear = lambda n, chair, turret: self.game.hear(frame(n, weapons=guns(), chair=chair) + (pb((8, b"")) if turret else b""))
+        hear(2, "co_pilot_1", True)
+        self.assertEqual((now()["turret"], now()["weapons"]["decoys"], now()["weapons"]["noise"]), (True, None, None))
+        hear(3, "co_pilot_1", False)
+        self.assertEqual((now()["turret"], now()["weapons"]["decoys"]), (True, None), "a short gap")
+        hear(4, "pilot_1", False)
+        self.assertFalse(now()["turret"], "another seat")
+        hear(5, "co_pilot_1", True)
+        with mock.patch.object(live, "TURRET_GAP", 0):
+            hear(6, "co_pilot_1", False)
+        self.assertFalse(now()["turret"], "a long gap")
+        self.game.hear(frame(7, weapons=guns([(2, 48)])) + pb((8, b"")))
+        self.assertEqual(now()["weapons"]["decoys"], 48, "a real number is shown")
+        self.game.hear(frame(8, chair="gunner_1", role=2))
+        self.assertTrue(now()["turret"], "a manned turret")
+        hear(9, "ANVL_Paladin_SCItem_Remote_Turret_Seat_1", False)
+        self.assertTrue(now()["turret"], "the seat says so itself")
+
+    def test_switches_that_can_be_clicked(self):
+        on, off = pb((1, True), (2, True)), pb((1, True))
+        self.game.hear(frame(settings=pb((4, on), (3, off), (8, b""), (10, on), (16, off)), weapons=pb((1, pb((8, True))))))
+        self.assertEqual(self.game.snapshot()["now"]["ship"]["assists"], {"gsafe": "on", "gravity": "off", "proximity": None, "limiter": None, "stability": "on", "wind": "off", "esp": None, "core": None, "landing": None, "gimbals": "on"})
+        self.game.hear(frame(2))
+        self.assertEqual(set(self.game.snapshot()["now"]["ship"]["assists"].values()), {None}, "nothing sent, nothing to click")
+
     def ask(self, port, path, sent=None, **headers):
         body = None if sent is None else json.dumps(sent).encode()
         request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", body, {"X-SCHIT": "1", **headers})
@@ -773,7 +869,7 @@ class Live(unittest.TestCase):
         self.assertEqual(self.ask(here, "/api/live/settings", {"passphrase": "x"}, **{"X-SCHIT": "0"})[0], 404)
         for path in ("/api/live", "/api/live/nearby"):
             self.assertEqual(self.ask(tablet, path)[0], 401)
-        for path in ("/api/live/settings", "/api/live/route", "/api/live/pause", "/api/live/code", "/api/live/forget", "/api/live/off", "/api/sync"):
+        for path in ("/api/live/settings", "/api/live/route", "/api/live/pause", "/api/live/commands", "/api/live/press", "/api/live/code", "/api/live/forget", "/api/live/off", "/api/sync"):
             self.assertEqual(self.ask(tablet, path, {})[0], 403, path)
         self.assertEqual(self.ask(tablet, "/api/live/pair", {"code": ""})[0], 400)
         code = self.ask(here, "/api/live/code", {})[1]["code"]

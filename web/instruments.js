@@ -205,7 +205,7 @@ function arsenal() {
   } };
 }
 
-/* What the ship is set to: gear, mode, doors and headlights, beside Coupled and Cruise. Each is one drawing whose parts move or change with `data-now`,
+/* What the ship is set to: gear, mode, VTOL, doors, headlights and LAMP (night vision), beside Coupled and Cruise. Each is one drawing whose parts move or change with `data-now`,
    so every state has a shape and words of its own as well as a colour. One the game doesn't send isn't shown. The last list is the states that light up. */
 const HOOD = "M18 26H34C52 26 60 38 60 50S52 74 34 74H18Z", LEG = "M36 48L29 76H20V83H42V76H35L42 48Z";
 const SETS = {
@@ -228,15 +228,21 @@ const SETS = {
   lights: [{ on: "Headlights on", off: "Headlights off" }, ["on"], () => [
     s("path", { d: HOOD, class: "body" }), s("path", { d: HOOD, class: "solid only-on" }),
     s("path", { d: "M68 36L92 26M70 50H96M68 64L92 74", class: "line only-on" }), s("path", { d: "M14 88L74 12", class: "line only-off" })]],
+  vtol: [{ up: "VTOL off", lowering: "VTOL starting", down: "VTOL on", raising: "VTOL stopping", none: "VTOL (no reading)" }, ["lowering", "down", "raising"], () => [
+    s("path", { d: "M50 8L76 38H60V66H40V38H24ZM16 78H84V89H16Z", class: "solid" }), s("path", { d: "M12 88L88 12", class: "line only-none" })]],
+  night: [{ on: "LAMP on", off: "LAMP off", none: "LAMP (NS)" }, ["on"], () => [
+    s("path", { d: "M50 20C71 20 88 37 96 50C88 63 71 80 50 80S12 63 4 50C12 37 29 20 50 20Z", class: "line" }), s("circle", { cx: 50, cy: 50, r: 14, class: "solid" }), s("path", { d: "M12 88L88 12", class: "line only-none" })]],
 };
+const WHY = { night: { none: "Not supported: this ship isn't on the Star Citizen Wiki's list of ships with LAMP" }, vtol: { none: "The game isn't sending a VTOL position right now" } };
 function setting(key) {
-  const [says, lit, draw] = SETS[key], text = h("span", {}), el = h("li", {}, s("svg", { viewBox: "0 0 100 100", "aria-hidden": "true" }, draw()), text);
+  const [says, lit, draw] = SETS[key], text = h("span", {}), el = h("li", { "data-key": key }, s("svg", { viewBox: "0 0 100 100", "aria-hidden": "true" }, draw()), text);
   return { el, set(now, more) {
     el.hidden = !says[now];
     const said = el.hidden ? "" : says[now] + (more ? `, ${more}` : "");
     if (text.textContent === said) return;
     text.textContent = said;
     el.dataset.now = now;
+    el.title = WHY[key]?.[now] || "";
     el.dataset.busy = Boolean(more);
     el.classList.toggle("lit", lit.includes(now));
   } };
@@ -251,21 +257,73 @@ const FLYING = {
 /* Said only while it isn't the everyday state, so the row stays short. */
 const OFF = "M12 2a10 10 0 1 0 .1 0zM12 5a7 7 0 0 1 5.7 11.1L7.9 6.3A7 7 0 0 1 12 5zM6.3 7.9l9.8 9.8A7 7 0 0 1 6.3 7.9z";
 const UNUSUAL = {
-  vtol: ["VTOL", "M12 2l6 7h-4v7h-4V9H6zM4 19h16v2.5H4z"], shape: ["Transforming", "M2 12l6-5v10zM22 12l-6-5v10zM10 10.8h4v2.4h-4z"],
+  shape: ["Transforming", "M2 12l6-5v10zM22 12l-6-5v10zM10 10.8h4v2.4h-4z"],
   "gsafe-off": ["G-safe off", OFF], "gravity-off": ["Gravity assist off", OFF], "proximity-off": ["Proximity assist off", OFF],
   limiter: ["Speed limited", "M3 3h18v3H3zM12 8l6 7h-4v6h-4v-6H6z"], gimbals: ["Gimbals locked", "M7 10V7a5 5 0 0 1 10 0v3h2v11H5V10zM9.5 10h5V7a2.5 2.5 0 0 0-5 0z"],
-  night: ["Night vision", "M12 5c5 0 9 4 11 7-2 3-6 7-11 7S3 15 1 12c2-3 6-7 11-7zM12 8a4 4 0 1 0 .1 0z"],
 };
-const chip = ([name, path, lit]) => h("li", { class: lit && "lit" }, s("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, s("path", { d: path, "fill-rule": "evenodd" })), name);
-function flying() {
-  const sets = Object.fromEntries(Object.keys(SETS).map((key) => [key, setting(key)])), rest = ["mode", "gear", "lights", "doors"].map((key) => sets[key].el), el = h("ul", { class: "flying", role: "status" }, rest);
-  let shown = "";
-  return { el, set(ship) {
-    sets.gear.set(ship.gear); sets.mode.set(ship.mode, ship.switching && "switching"); sets.doors.set(ship.doors); sets.lights.set(ship.lights ? "on" : "off");
-    const list = Object.entries(FLYING).filter(([key]) => ship[key] != null).map(([key, states]) => states[ship[key] ? "on" : "off"]), odd = Object.keys(UNUSUAL).filter((key) => ship.unusual?.includes(key)).map((key) => [...UNUSUAL[key], true]), now = [...list, ...odd].map(([name]) => name).join();
-    if (now === shown) return;
-    shown = now;
-    el.replaceChildren(...list.map(chip), ...rest, ...odd.map(chip));
+/* What a click asks for, by what the indicator says now: [the state to ask for, what that does]. One with no entry can't be clicked. */
+const turn = (name) => ({ on: ["off", `Turn ${name} off`], off: ["on", `Turn ${name} on`] });
+const ASKS = {
+  coupled: { on: ["off", "Decouple"], off: ["on", "Couple"] }, mode: { SCM: ["Navigation", "Switch to Navigation"], Navigation: ["SCM", "Switch to SCM"], Stealth: ["SCM", "Switch to SCM"] },
+  gear: { up: ["down", "Lower the landing gear"], down: ["up", "Raise the landing gear"] }, vtol: { up: ["on", "Turn VTOL on"], down: ["off", "Turn VTOL off"] },
+  lights: turn("the headlights"), night: turn("LAMP"), doors: { open: ["closed", "Close all doors"], closed: ["open", "Open all doors"], locked: ["unlocked", "Unlock all doors"] },
+  gsafe: turn("G-safe"), gravity: turn("gravity assist"), stability: turn("stability assist"), wind: turn("wind compensation"), proximity: turn("proximity assist"), limiter: turn("the speed limiter"),
+  gimbals: { on: ["off", "Unlock the gimbals"], off: ["on", "Lock the gimbals"] },
+};
+/* While commands are on, these are shown in their everyday state too, so there is something to click. */
+const TICK = "M12 2a10 10 0 1 0 .1 0zM12 5a7 7 0 1 1-.1 0zM10.8 16.2l6-6-1.8-1.8-4.2 4.2-1.8-1.8-1.8 1.8z";
+const SWITCHES = {
+  gsafe: { on: ["G-safe on", TICK], off: [...UNUSUAL["gsafe-off"], true] }, gravity: { on: ["Gravity assist on", TICK], off: [...UNUSUAL["gravity-off"], true] },
+  proximity: { on: ["Proximity assist on", TICK], off: [...UNUSUAL["proximity-off"], true] },
+  limiter: { on: [...UNUSUAL.limiter, true], off: ["Speed limiter off", UNUSUAL.limiter[1]] }, gimbals: { on: [...UNUSUAL.gimbals, true], off: ["Gimbals free", UNUSUAL.gimbals[1]] },
+};
+function chip() {
+  const path = s("path", { "fill-rule": "evenodd" }), text = h("span", {}), el = h("li", { hidden: true }, s("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, path), text);
+  return { el, set(said) {
+    el.hidden = !said;
+    if (!said || text.textContent === said[0]) return;
+    text.textContent = said[0];
+    path.setAttribute("d", said[1]);
+    el.classList.toggle("lit", Boolean(said[2]));
+  } };
+}
+/* A button laid over an indicator. It sends one press for one click, then waits for the game to report the change: the indicator never changes by itself. */
+const PATIENCE = 4000;
+function clicker(key, el, press, tell) {
+  let state = null, waiting = 0;
+  const button = h("button", { type: "button", hidden: true, onclick: async () => {
+    const ask = ASKS[key]?.[state], before = state;
+    if (!ask || waiting) return;
+    const mine = waiting = Date.now();
+    el.dataset.wait = true;
+    tell("");
+    const done = (problem) => { if (waiting !== mine) return; waiting = 0; delete el.dataset.wait; if (problem) tell(problem); };
+    try { await press(key, ask[0]); } catch (e) { return done(e.message); }
+    setTimeout(() => done(state === before && `${ask[1]}: sent, but the game hasn't changed it.`), PATIENCE);
+  } });
+  el.append(button);
+  return (now, can) => {
+    if (waiting && now !== state) { waiting = 0; delete el.dataset.wait; }
+    state = now;
+    const ask = can && ASKS[key]?.[now];
+    button.hidden = !ask;
+    if (ask && button.title !== ask[1]) { button.title = ask[1]; button.setAttribute("aria-label", ask[1]); }
+  };
+}
+function flying(press) {
+  const sets = Object.fromEntries(Object.keys(SETS).map((key) => [key, setting(key)])), chips = Object.fromEntries(["coupled", "cruise", "shape", ...Object.keys(SWITCHES)].map((key) => [key, chip()]));
+  const all = { ...sets, ...chips }, order = ["coupled", "cruise", "mode", "gear", "vtol", "lights", "night", "doors", "shape", ...Object.keys(SWITCHES)];
+  const list = h("ul", { class: "flying", role: "status" }, order.map((key) => all[key].el)), trouble = h("p", { class: "warn", role: "alert" });
+  const clicks = Object.fromEntries(Object.keys(ASKS).filter((key) => all[key]).map((key) => [key, clicker(key, all[key].el, press, (text) => { trouble.textContent = text; })]));
+  return { el: h("div", { class: "setup" }, list, trouble), tell: (text) => { trouble.textContent = text; }, set(ship, can) {
+    const onOff = (value) => (value == null ? null : value ? "on" : "off");
+    const now = { coupled: onOff(ship.coupled), mode: ship.switching ? null : ship.mode, gear: ship.gear, vtol: ship.vtol, lights: onOff(ship.lights), night: ship.night, doors: ship.doors, ...ship.assists };
+    sets.gear.set(ship.gear); sets.mode.set(ship.mode, ship.switching && "switching"); sets.doors.set(ship.doors); sets.lights.set(now.lights); sets.vtol.set(ship.vtol); sets.night.set(ship.night);
+    for (const key of ["coupled", "cruise"]) chips[key].set(ship[key] == null ? null : FLYING[key][onOff(ship[key])]);
+    chips.shape.set(ship.unusual?.includes("shape") && [...UNUSUAL.shape, true]);
+    for (const [key, says] of Object.entries(SWITCHES)) chips[key].set((can || ship.unusual?.includes(key) || ship.unusual?.includes(`${key}-off`)) && says[now[key]]);
+    for (const [key, set] of Object.entries(clicks)) set(now[key], can);
+    if (!can) trouble.textContent = "";
   } };
 }
 
@@ -283,17 +341,88 @@ function lamps() {
   } };
 }
 
+/* The rest of the flight computer's settings, always shown and small. The core and stick precision can't be clicked: switching the core off by a slip
+   could lose control of the ship, and the game only offers a toggle for precision and nothing for the landing assist. */
+const FINE = { stability: "Stability", wind: "Wind compensation", esp: "Stick precision (ESP)", core: "Flight computer", landing: "Landing proximity" };
+function fine(press, tell) {
+  const rows = Object.entries(FINE).map(([key, name]) => {
+    const text = h("b", {}), el = h("li", {}, h("i", { "aria-hidden": "true" }), h("span", {}, name), text);
+    return [key, el, text, ASKS[key] && clicker(key, el, press, tell)];
+  });
+  const el = h("ul", { class: "lamps fine", "aria-label": "Flight assists" }, h("li", { class: "about", "aria-hidden": "true" }, "Assists"), rows.map(([, li]) => li));
+  return { el, set(ship, can) {
+    el.hidden = ship.coupled == null; // a ground vehicle has no flight computer
+    for (const [key, li, text, click] of rows) {
+      const now = ship.assists?.[key] || "none";
+      if (li.dataset.now !== now) { li.dataset.now = now; text.textContent = { on: "On", off: "Off", none: "N/A" }[now]; li.title = now === "none" ? "This ship doesn't have it, or it can't be used right now" : ""; }
+      click?.(now, can);
+    }
+  } };
+}
+
+/* Which of the ship's systems are switched on. The game says no more than that, so there's no share of power to show. */
+function powered() {
+  const el = h("ul", { class: "lamps power-row", "aria-label": "Power" });
+  let shown = "";
+  return { el, set(list) {
+    const now = JSON.stringify(list);
+    el.hidden = !list?.length;
+    if (now === shown || el.hidden) return;
+    shown = now;
+    el.replaceChildren(h("li", { class: "about", "aria-hidden": "true" }, "Power"), ...list.map((p) => h("li", { "data-power": p.on ? "on" : "off" }, h("i", { "aria-hidden": "true" }), h("span", {}, p.name), h("b", {}, p.on ? "On" : "Off"))));
+  } };
+}
+
+/* The turret's own guns, large: a numbered light for each, filled when it's ready. The game doesn't say why one isn't, and sends no ammunition, heat or target. */
+function battery() {
+  const el = h("div", { class: "battery" });
+  let shown = "";
+  return { el, set(w) {
+    const now = JSON.stringify(w?.guns || []);
+    if (now === shown) return;
+    shown = now;
+    el.replaceChildren(...(w?.guns || []).map((g) => { const ready = g.states.filter((x) => x === "ready").length, all = g.states.length;
+      return h("figure", { class: "tile guns" }, h("div", { "aria-hidden": "true" }, g.states.map((x, i) => h("i", { "data-gun": x }, String(i + 1)))), h("strong", {}, g.name),
+        h("figcaption", { class: ready < all && "warn" }, ready === all ? "All ready" : ready ? `${ready} of ${all} ready` : g.states.every((x) => x === "off") ? "No power" : "Not ready")); }));
+  } };
+}
+
+/* The one turret setting seen to follow the turret itself. Staggered fire never changed when it was switched there, and the game sends nothing on how a turret is oriented. */
+function aiming(press) {
+  const gimbals = chip(), trouble = h("p", { class: "warn", role: "alert" }), click = clicker("gimbals", gimbals.el, press, (text) => { trouble.textContent = text; });
+  return { el: h("div", { class: "setup" }, h("ul", { class: "flying", role: "status" }, gimbals.el), trouble), set(state, can) { gimbals.set(SWITCHES.gimbals[state]); click(state, can); if (!can) trouble.textContent = ""; } };
+}
+
+/* All the game says about missiles is whether the seat is in missile mode. The number is the stock load, so it doesn't go down as they're fired. */
+function missiles() {
+  const mode = h("b", {}), light = h("li", {}, h("i", { "aria-hidden": "true" }), h("span", {}, "Missile mode"), mode), load = h("b", {}), stock = h("li", { title: "What this ship comes with. The game doesn't share how many are left." }, h("span", {}, "Stock load"), load);
+  const el = h("ul", { class: "lamps missiles", "aria-label": "Missiles" }, h("li", { class: "about", "aria-hidden": "true" }, "Missiles"), light, stock);
+  return { el, set(now, count) {
+    el.hidden = !now.missiles && !(now.ship && count > 0);
+    const said = now.missiles ? "On" : "Off";
+    if (mode.textContent !== said) { mode.textContent = said; light.dataset.now = said.toLowerCase(); }
+    stock.hidden = !(count > 0);
+    if (count > 0 && load.textContent !== num(count)) load.textContent = num(count);
+  } };
+}
+
 /* Three rows: how the ship is set up (small), what the ship reads (medium), then the player's own condition (in between). */
-export function instruments() {
+export function instruments(press) {
   const body = Object.entries({ health: "Health", oxygen: "Oxygen", food: "Food", water: "Water" }).map(([key, name]) => [key, ring(name)]);
-  const hull = shields(), g = force(), rose = compass(), above = height(), hydrogen = ring("Hydrogen"), quantum = ring("Quantum fuel"), jump = drive(), boost = ring("Boost"), lights = lamps(), how = flying(), guns = arsenal();
-  const extras = ["Body", "Outside", "Radiation", "Intoxication"].map(figure), off = h("p", { class: "warn" });
+  const hull = shields(), g = force(), rose = compass(), above = height(), hydrogen = ring("Hydrogen"), quantum = ring("Quantum fuel"), jump = drive(), boost = ring("Boost"), lights = lamps(), how = flying(press), guns = arsenal(), rack = missiles(), turret = battery(), aim = aiming(press);
+  const extras = ["Body", "Outside", "Radiation", "Intoxication"].map(figure), power = powered(), small = fine(press, how.tell);
   const name = h("h2", {}), about = h("p", { class: "soft" });
-  const head = h("div", { class: "craft" }, name, about, how.el), reads = h("div", { class: "tiles", role: "group", "aria-label": "Ship" }, [hull, g, rose, above, hydrogen, quantum, boost, jump].map((d) => d.el)), you = h("div", { class: "tiles you", role: "group", "aria-label": "You" }, body.map(([, r]) => r.el), extras.map((f) => f.el));
-  const el = h("section", { hidden: true }, head, off, reads, you, guns.el, lights.el);
-  return { el, set(now) {
+  const head = h("div", { class: "craft" }, name, about, how.el, aim.el), reads = h("div", { class: "tiles", role: "group", "aria-label": "Ship" }, [turret, hull, g, rose, above, hydrogen, quantum, boost, jump].map((d) => d.el)), you = h("div", { class: "tiles you", role: "group", "aria-label": "You" }, body.map(([, r]) => r.el), extras.map((f) => f.el));
+  const el = h("section", { hidden: true }, head, reads, power.el, small.el, you, guns.el, rack.el, lights.el);
+  // In a turret only the guns, the hull and shields, power and your own condition matter.
+  for (const part of [how, g, rose, above, hydrogen, quantum, boost, jump, small, rack]) part.el.classList.add("pilot");
+  return { el, set(now, can, stock) {
     el.hidden = !now;
     if (!now) return;
+    const gunner = Boolean(now.turret);
+    el.classList.toggle("gunner", gunner);
+    turret.el.hidden = aim.el.hidden = !gunner;
+    if (gunner) { turret.set(now.weapons); aim.set(now.ship?.assists?.gimbals, can); }
     for (const [key, r] of body) r.set(now.body?.[key]);
     you.hidden = !now.body || !Object.keys(now.body).length;
     const [warmth, outside, rays, drugs] = extras, p = now.person || {}, degrees = (n) => (n == null ? null : `${n < 0 ? "−" : ""}${Math.abs(n).toFixed(Math.abs(n) < 100 ? 1 : 0)} °C`);
@@ -301,16 +430,18 @@ export function instruments() {
     outside.set(degrees(p.outside), p.pressure != null && `${p.pressure.toFixed(2)} atm`);
     rays.set(p.radiation > 0 ? p.radiation.toFixed(2) : null);
     drugs.set(p.drugs);
-    guns.set(now.weapons); // a turret has these without a ship to fly
+    rack.set(now, stock);
+    guns.set(gunner && now.weapons ? { ...now.weapons, guns: [] } : now.weapons); // a turret has these without a ship to fly
     const craft = now.ship;
-    head.hidden = reads.hidden = !craft;
-    off.hidden = !craft?.unpowered?.length;
-    if (!craft) { lights.el.hidden = true; return; }
-    name.textContent = craft.name;
-    off.textContent = craft.unpowered?.length === 7 ? "All ship systems are switched off" : craft.unpowered?.length ? `Switched off: ${craft.unpowered.join(", ").toLowerCase()}` : "";
+    head.hidden = !craft;
+    reads.hidden = !craft && !gunner;
+    hull.el.hidden = !craft;
+    if (!craft) { lights.el.hidden = power.el.hidden = small.el.hidden = true; return; }
+    name.textContent = craft.name + (gunner ? ": turret" : "");
+    power.set(craft.power); small.set(craft, can);
     about.textContent = [craft.speed == null ? null : `${num(Math.round(craft.speed))} m/s`, craft.landed ? "Landed" : null].filter(Boolean).join(" · ");
     about.hidden = !about.textContent;
-    how.set(craft); hull.set(craft); g.set(craft, now.gravity); rose.set(craft); above.set(craft); lights.set(craft.lamps);
+    how.set(craft, can); hull.set(craft); g.set(craft, now.gravity); rose.set(craft); above.set(craft); lights.set(craft.lamps);
     hydrogen.set(craft.flies ? craft.hydrogen : null); // a ground vehicle's always reads 0
     quantum.set(craft.quantum); jump.set(craft.drive);
     boost.set(craft.boost?.left, craft.boost?.critical ? "Recharging" : craft.boost?.engaged ? "In use" : null);

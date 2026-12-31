@@ -22,8 +22,9 @@ python3 -m unittest discover tests  # tests; they never touch the network
   and no evidence means "Not clear". Check rule changes against every mission's briefing: many mention friends or teams that aren't advice.
 - `live.py`: reads the game's official Telemetry API (gRPC, hand-decoded; field numbers from CIG's `.proto` files) and holds settings and paired tablets.
   `nearby.py` matches what it says to our places, ships and missions. CIG's
-  [terms](https://github.com/cig-oss/starcitizen-sdk/blob/HEAD/LICENSE) apply: read only here, keep telemetry on the player's own devices, never store,
+  [terms](https://github.com/cig-oss/starcitizen-sdk/blob/HEAD/LICENSE) apply: only a player's own click may press a control (`Game.press`, the fixed `COMMANDS`, off by default, never from a tablet, never set off by telemetry), keep telemetry on the player's own devices, never store,
   log or pool it, and no game logos on the Live page.
+- `lamp.json`: the ships with LAMP, from the Star Citizen Wiki, because the game only says whether it's on. Update it when a patch adds more.
 - `service.py`: JSON API and static files. Port 8770 is this computer; 8771 is the same site for tablets, where live data needs pairing and nothing can be changed.
 - `halo.json`: hand-kept survey facts, each with its source. Don't add numbers that have no source.
 - `web/theme.js` picks the look; each one is a `:root[data-theme]` block in `web/style.css`. Its logo is the matching `#logo-…` symbol in

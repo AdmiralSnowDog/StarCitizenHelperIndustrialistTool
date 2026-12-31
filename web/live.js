@@ -91,21 +91,26 @@ export async function showLive() {
     }
     routes.replaceChildren(...trades(a.trade).flat(9).filter(Boolean));
   };
-  const dials = instruments(), purse = money(), stones = rocks(), finder = lookup(), run = objective(() => tick());
+  const dials = instruments((what, to) => send("press", { what, to })), purse = money(), stones = rocks(), finder = lookup(), run = objective(() => tick());
   const power = h("button", { type: "button", class: "power", role: "switch", hidden: true, onclick: async () => {
     power.disabled = true;
     try { await send("pause", { off: power.getAttribute("aria-checked") === "true" }); await tick(); } catch (e) { line.textContent = e.message; }
     power.disabled = false;
   } }, "Telemetry");
-  const page = h("div", {}, h("h1", {}, "Live"), h("div", { class: "link" }, line, power), alarm, top, run.el, dials.el, stones.el, market, finder.el, purse.el, bottom, setup);
-  let version = "", key = "", seated = false, asked = 0, setupFor = "", refuel = null;
-  const warn = (now) => { dials.set(now); redraw(alarm, now && [now.alerts, refuel], () => warnings(now?.alerts || [], refuel)); };
+  const commands = h("button", { type: "button", class: "power", role: "switch", hidden: true, onclick: async () => {
+    commands.disabled = true;
+    try { await send("commands", { on: commands.getAttribute("aria-checked") !== "true" }); await tick(); } catch (e) { line.textContent = e.message; }
+    commands.disabled = false;
+  } }, "Enable Send Commands");
+  const page = h("div", {}, h("h1", {}, "Live"), h("div", { class: "link" }, line, power, commands), alarm, top, run.el, dials.el, stones.el, market, finder.el, purse.el, bottom, setup);
+  let version = "", key = "", seated = false, can = false, stock = null, asked = 0, setupFor = "", refuel = null;
+  const warn = (now) => { dials.set(now, can, stock); redraw(alarm, now && [now.alerts, refuel], () => warnings(now?.alerts || [], refuel)); };
 
   const tick = async () => {
     let s;
     try { s = await api("live", { ship: picked() }); } catch (e) {
       const unpaired = e.message.includes("paired");
-      power.hidden = true; run.set(null);
+      power.hidden = commands.hidden = true; can = false; run.set(null);
       redraw(top, false, () => []); bottom.replaceChildren(); showTrades(null); purse.set(null); stones.set(null); key = ""; refuel = null; warn(null);
       line.textContent = unpaired ? "This device isn't paired yet. On the computer SCHIT runs on, open Live and press “Show a code”." : e.message;
       if (unpaired && setupFor !== "pair") {
@@ -122,6 +127,10 @@ export async function showLive() {
     const playing = s.now?.playing;
     power.hidden = s.tablet || !s.ready;
     power.setAttribute("aria-checked", String(s.status !== "paused"));
+    commands.hidden = power.hidden || s.status === "paused";
+    can = !commands.hidden && s.commands;
+    stock = s.stock_missiles;
+    commands.setAttribute("aria-checked", String(s.commands));
     line.className = playing ? "good" : "soft";
     line.textContent = playing ? "Connected to the game" : s.problem || words[s.status];
     seated = Boolean(playing && s.now.ship);
@@ -146,7 +155,7 @@ export async function showLive() {
     const code = h("p", { role: "status" });
     const again = () => { setupFor = ""; document.activeElement?.blur(); return tick(); };
     const connect = [
-      h("ol", {}, h("li", {}, "In the game, open Options, then Comms, FOIP, VR & Head Tracking."), h("li", {}, "Set Game Telemetry to Yes. SCHIT doesn't need Game Telemetry Actions, so leave that off."),
+      h("ol", {}, h("li", {}, "In the game, open Options, then Comms, FOIP, VR & Head Tracking."), h("li", {}, "Set Game Telemetry to Yes. Leave Game Telemetry Actions off, unless you want to click SCHIT's ship indicators to change them in the game."),
         h("li", {}, "Click Game Telemetry Passphrase to copy it, and paste it here.")),
       h("p", {}, "If the game runs on a different computer from SCHIT, also set Local Services Access to External, and enter that computer's address below. That connection isn't encrypted, so only do it on a home network you trust."),
       form([h("label", {}, "Passphrase", h("input", { name: "passphrase", type: "password", autocomplete: "off", placeholder: s.ready ? "Saved" : "" })), h("label", {}, "Game's address", h("input", { name: "address", value: s.address, autocomplete: "off" }))],
@@ -158,7 +167,7 @@ export async function showLive() {
         h("p", {}, "The README says how to let other devices connect. Then open SCHIT on the device, go to Live, and type the code from here."),
         h("p", {}, h("button", { onclick: async () => { const c = await send("code"); code.textContent = `Code: ${c.code}. It works once, for ${c.minutes} minutes.`; } }, "Show a code"), " ",
           s.tablets > 0 && h("button", { onclick: async () => { await send("forget"); await again(); } }, "Unpair every device")), code),
-      h("p", { class: "small soft" }, "This page only reads. It can't press anything in your game. Your live data isn't saved, and goes nowhere but your own paired screens."),
+      h("p", { class: "small soft" }, s.commands ? "Enable Send Commands is on: clicking a ship indicator presses that control in your game. The game needs Game Telemetry Actions set to Yes. " : "This page only reads your game while Enable Send Commands is off. ", "Your live data isn't saved, and goes nowhere but your own paired screens."),
     ].flat(9).filter(Boolean);
   };
 

@@ -396,8 +396,10 @@ def page_version():
 
 def live_state(tablet, picked=None):
     saved, said = live.settings(), live.GAME.snapshot()
-    out = {**said, "runs": loaded_runs(saved, said, picked), "page": page_version(), "tablet": tablet}
-    return out if tablet else {**out, "address": saved["address"], "ready": bool(saved["passphrase"]), "tablets": len(saved["tablets"])}
+    ship = said["now"] and said["now"]["ship"]
+    stock = next((c["missiles"] for c in trade.load().get("craft", []) if c["game"] == ship["name"]), None) if ship else None
+    out = {**said, "stock_missiles": stock, "runs": loaded_runs(saved, said, picked), "page": page_version(), "tablet": tablet}
+    return out if tablet else {**out, "address": saved["address"], "ready": bool(saved["passphrase"]), "commands": bool(saved.get("commands")), "tablets": len(saved["tablets"])}
 
 
 RUNS = 6  # loaded at once
@@ -522,6 +524,12 @@ def change_live(what, sent):
         live.GAME.restart()
     elif what == "pause":
         live.GAME.pause(sent.get("off") is True)
+    elif what == "commands":
+        live.save(commands=sent.get("on") is True)
+    elif what == "press":
+        wrong = live.GAME.press(str(sent.get("what")), str(sent.get("to")))
+        if wrong:
+            raise Problem(409, wrong)
     elif what == "route":
         change_route(sent)
     elif what == "code":

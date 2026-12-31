@@ -285,22 +285,34 @@ tr.pick { cursor: pointer; }
 .plot .grid { stroke: var(--line); } .plot .cross { stroke: var(--soft); } .plot .line { fill: none; stroke: var(--mark); stroke-width: 2; stroke-linejoin: round; } .plot .dot { fill: var(--mark); stroke: var(--card); stroke-width: 2; }
 .plot .tip { position: absolute; top: .5rem; padding: .4rem .7rem; background: var(--page); border: 1px solid var(--line); border-radius: var(--small); font-size: .85rem; pointer-events: none; } .plot .tip[hidden] { display: none; } .plot .tip > * { display: block; }
 .craft { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem 1rem; margin-top: 1rem; } .craft[hidden] { display: none; } .craft :is(h2, p) { margin: 0; }
+.setup { flex-basis: 100%; } .setup[hidden] { display: none; } .setup p { margin: .3rem 0 0; } .setup p:empty { display: none; }
+:is(.flying, .fine) button { position: absolute; inset: -2px; min-height: 0; padding: 0; background: none; border: 2px solid transparent; border-radius: inherit; } :is(.flying, .fine) button[hidden] { display: none; }
+:is(.flying, .fine) button:hover:not(:disabled) { background: none; border-color: var(--ink); } :is(.flying, .fine) li:has(button:not([hidden])) { background: var(--card); box-shadow: 0 2px 0 var(--line); } :is(.flying, .fine) [data-wait] { opacity: .55; }
 .flying { list-style: none; margin: 0; padding: 0; flex-basis: 100%; display: flex; flex-wrap: wrap; gap: .35rem; }
-.flying li { display: flex; align-items: center; gap: .35rem; padding: .1rem .5rem; border: 2px solid var(--line); border-radius: var(--small); font-weight: 600; font-size: .85rem; } .flying li[hidden] { display: none; }
+.flying li { position: relative; display: flex; align-items: center; gap: .35rem; padding: .1rem .5rem; border: 2px solid var(--line); border-radius: var(--small); font-weight: 600; font-size: .85rem; } .flying li[hidden] { display: none; }
 .flying svg { width: 20px; height: 20px; fill: currentColor; } .flying .lit { border-color: var(--mark); } .flying .lit svg { fill: var(--mark); color: var(--mark); }
 .flying [data-now] svg { width: 24px; height: 24px; } .flying [data-busy="true"] svg { opacity: .5; }
 .flying .body { fill: var(--page); stroke: var(--ink); stroke-width: 6; stroke-linejoin: round; }
 .flying .line { fill: none; stroke: currentColor; stroke-width: 8; stroke-linecap: round; stroke-linejoin: round; } .flying .thin { stroke-width: 4; } .flying .dashed { stroke-dasharray: 6 13; }
 .flying [class*="only-"] { visibility: hidden; }
-.flying :is([data-now="lowering"] .only-lowering, [data-now="raising"] .only-raising, [data-now="Navigation"] .only-Navigation, [data-now="SCM"] .only-SCM, [data-now="Stealth"] .only-Stealth, [data-now="on"] .only-on, [data-now="off"] .only-off) { visibility: visible; }
+.flying :is([data-now="lowering"] .only-lowering, [data-now="raising"] .only-raising, [data-now="Navigation"] .only-Navigation, [data-now="SCM"] .only-SCM, [data-now="Stealth"] .only-Stealth, [data-now="on"] .only-on, [data-now="off"] .only-off, [data-now="none"] .only-none) { visibility: visible; }
+.flying [data-now="none"] { color: var(--soft); } .flying [data-key="night"] { --no: light-dark(#c4161c, #ff4d4d); } .flying [data-key="night"] .only-none { stroke: var(--no); } .flying [data-now="none"][data-key="night"] { color: light-dark(#666b70, #9c9c9c); } .flying [data-now="none"][data-key="night"] span { text-decoration: line-through 2px var(--no); }
 .flying :is(.legs, .door-left, .door-right) { transition: transform .5s ease; }
 .flying [data-now="up"] .legs { transform: translateY(-36px); } .flying :is([data-now="lowering"], [data-now="raising"]) .legs { transform: translateY(-17px); }
 .flying [data-now="open"] .door-left { transform: translateX(-23px); } .flying [data-now="open"] .door-right { transform: translateX(23px); }
 .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.gunner .pilot { display: none; }
+.battery { display: flex; flex-wrap: wrap; gap: .4rem; } .battery[hidden] { display: none; }
+.tile.guns { flex: 0 0 auto; max-width: none; justify-content: center; padding: .6rem 1rem; } .tile.guns > div { display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem; } .tile.guns strong { font-size: 1rem; margin-top: .5rem; } .tile.guns figcaption { font-size: .9rem; min-width: 8em; } .tile.guns figcaption.warn { color: var(--warn); }
+.guns i { width: 58px; height: 58px; display: grid; place-items: center; border-radius: 50%; border: 5px solid var(--good); background: var(--good); color: var(--page); font: 700 1.4rem var(--head); }
+.guns [data-gun="waiting"] { border: 5px dashed var(--warn); background: none; color: var(--warn); } .guns [data-gun="off"] { border-color: var(--line); background: none; color: var(--soft); }
 .lamps { list-style: none; margin: .6rem 0; padding: 0; display: flex; flex-wrap: wrap; gap: .3rem; }
 .lamps[hidden] { display: none; }
 .lamps li { display: flex; align-items: center; gap: .3rem; padding: .1rem .45rem; position: relative; border: 1px solid var(--line); border-radius: var(--small); font-size: .8rem; }
 .lamps i { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--good); background: var(--good); }
+.lamps .about { border-color: transparent; padding-left: 0; font-weight: 600; } .lamps [data-power="off"] { border-color: var(--warn); } .lamps [data-power="off"] i { border-color: var(--warn); background: none; } .lamps [data-power="off"] b { color: var(--warn); }
+.fine [data-now="off"] i { border-color: var(--warn); background: none; } .fine [data-now="off"] b { color: var(--warn); } .fine [data-now="none"] { opacity: .65; } .fine [data-now="none"] i { border-color: var(--soft); background: none; } .power-row + .fine { margin-top: 0; }
+.lamps li[hidden] { display: none; } .missiles [data-now="off"] i { border-color: var(--soft); background: none; } .missiles [data-now="on"] { border-color: var(--mark); } .missiles [data-now="on"] i { border-color: var(--mark); background: var(--mark); }
 .lamps b { font-weight: 600; color: var(--soft); }
 .lamps [data-state="off"] i { border-color: var(--soft); background: none; }
 .lamps [data-state="minor"] { border-color: var(--warn); } .lamps [data-state="minor"] i { border-color: var(--warn); background: none; }
