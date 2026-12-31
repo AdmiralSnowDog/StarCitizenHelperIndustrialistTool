@@ -479,6 +479,14 @@ class Live(unittest.TestCase):
         self.assertEqual([(l["name"], l["state"], l["flash"]) for l in ship["lamps"]], [("Power", "ok", False), ("Quantum drive", "off", False), ("Missile", "major", True)], "an unknown state is left out")
         self.assertEqual(live.read(pb((2, 1.0), (2, 0.5)), {2: ("faces", "floats")}), {"faces": [1.0, 0.5]})
 
+    def test_gear_mode_and_lights(self):
+        def ship(*more, gear=()):
+            self.game.hear(frame(more=[*more, *([(8, pb((1, pb((2, gear)))))] if gear else [])]))
+            return self.game.snapshot()["now"]["ship"]
+        self.assertEqual([ship(gear=n)["gear"] for n in (1, 2, 3, 4, 9)], ["up", "lowering", "down", "raising", None])
+        self.assertEqual([ship(*sent)["lights"] for sent in ([(5, True)], [(5, False)], [])], [True, False, False], "off isn't sent")
+        self.assertEqual([(s["mode"], s["switching"]) for s in (ship((12, pb((1, 1), (2, True)))), ship((12, pb((1, 2)))), ship())], [("Navigation", False), ("SCM", True), (None, False)])
+
     def test_coupled_and_cruise(self):
         on, off = pb((1, True), (2, True)), pb((1, True))
         for settings, coupled, cruise in ((None, None, None), (pb((1, on), (5, off)), True, False), (pb((1, off), (5, on)), False, True), (pb((1, b""), (5, on)), False, True), (pb((5, on)), False, True)):

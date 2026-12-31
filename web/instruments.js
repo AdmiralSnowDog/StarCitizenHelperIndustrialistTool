@@ -157,6 +157,42 @@ function arsenal() {
   } };
 }
 
+/* What the ship is set to: gear, mode, doors and headlights. Each is one drawing whose parts move or change with `data-now`,
+   so every state has a shape and a word of its own as well as a colour. One the game doesn't send isn't shown. */
+const HOOD = "M18 26H34C52 26 60 38 60 50S52 74 34 74H18Z", LEG = "M36 48L29 76H20V83H42V76H35L42 48Z";
+const SETS = {
+  gear: ["Landing gear", { up: "Up", lowering: "Going down", down: "Down", raising: "Coming up" }, () => [
+    s("clipPath", { id: "gear-bay" }, s("rect", { x: 0, y: 51, width: 100, height: 49 })),
+    s("g", { "clip-path": "url(#gear-bay)" }, s("g", { class: "legs" }, s("path", { d: LEG, class: "solid" }), s("path", { d: LEG, class: "solid", transform: "matrix(-1 0 0 1 100 0)" }))),
+    s("path", { d: "M50 12C61 12 67 21 69 30L95 38V44L68 51H32L5 44V38L31 30C33 21 39 12 50 12Z", class: "body" }), s("path", { d: "M41 28Q50 17 59 28Z", class: "solid" }),
+    s("path", { d: "M50 90L41 77H59Z", class: "solid only-lowering" }), s("path", { d: "M50 69L41 82H59Z", class: "solid only-raising" })]],
+  mode: ["Mode", { Navigation: "Navigation", SCM: "SCM", Stealth: "Stealth" }, () => [
+    s("g", { class: "only-Navigation" }, s("circle", { cx: 66, cy: 34, r: 15, class: "solid" }), s("ellipse", { cx: 66, cy: 34, rx: 28, ry: 7, class: "line", transform: "rotate(-20 66 34)" }),
+      s("path", { d: "M22 72C24 58 32 50 44 46", class: "line dashed" }), s("path", { d: "M21 74L31 92L21 87L11 92Z", class: "solid" })),
+    s("g", { class: "only-SCM" }, s("circle", { cx: 50, cy: 50, r: 30, class: "line" }), s("path", { d: "M50 8V30M50 70V92M8 50H30M70 50H92", class: "line" }), s("path", { d: "M50 41L59 50L50 59L41 50Z", class: "solid" })),
+    s("g", { class: "only-Stealth" }, s("path", { d: "M50 14L80 82L50 68L20 82Z", class: "line dashed" }))]],
+  doors: ["Doors", { open: "Open", closed: "Closed" }, () => [
+    s("clipPath", { id: "doorway" }, s("rect", { x: 20, y: 12, width: 60, height: 76, rx: 6 })),
+    s("g", { "clip-path": "url(#doorway)" }, s("path", { d: "M20 88L38 62H62L80 88Z", class: "solid" }), s("path", { d: "M38 62V28H62V62", class: "line thin" }),
+      s("g", { class: "door-left" }, s("rect", { x: 19, y: 11, width: 31, height: 78, class: "body" }), s("rect", { x: 41, y: 43, width: 4, height: 15, class: "solid" })),
+      s("g", { class: "door-right" }, s("rect", { x: 50, y: 11, width: 31, height: 78, class: "body" }), s("rect", { x: 55, y: 43, width: 4, height: 15, class: "solid" }))),
+    s("rect", { x: 20, y: 12, width: 60, height: 76, rx: 6, class: "line" })]],
+  lights: ["Headlights", { on: "On", off: "Off" }, () => [
+    s("path", { d: HOOD, class: "body" }), s("path", { d: HOOD, class: "solid only-on" }),
+    s("path", { d: "M68 36L92 26M70 50H96M68 64L92 74", class: "line only-on" }), s("path", { d: "M14 88L74 12", class: "line only-off" })]],
+};
+function setting(key) {
+  const [name, says, draw] = SETS[key], t = tile(name, picture("0 0 100 100", draw()), "set");
+  return { el: t.el, set(now, more) {
+    t.el.hidden = !says[now];
+    if (!says[now]) return;
+    t.el.dataset.now = now;
+    t.el.dataset.busy = Boolean(more);
+    const said = says[now] + (more ? `, ${more}` : "");
+    t.say(said, said);
+  } };
+}
+
 /* How the ship is being flown. Each has its own picture and words, so it can be read at a glance. */
 const LINK = "M10 7H7a5 5 0 0 0 0 10h3v-2.5H7a2.5 2.5 0 0 1 0-5h3zM14 7h3a5 5 0 0 1 0 10h-3v-2.5h3a2.5 2.5 0 0 0 0-5h-3z";
 const FLYING = {
@@ -192,8 +228,9 @@ function lamps() {
 export function instruments() {
   const body = Object.entries({ health: "Health", oxygen: "Oxygen", food: "Food", water: "Water" }).map(([key, name]) => [key, ring(name)]);
   const hull = shields(), g = force(), rose = compass(), above = height(), hydrogen = ring("Hydrogen"), quantum = ring("Quantum"), boost = ring("Boost"), lights = lamps(), how = flying(), guns = arsenal();
+  const sets = Object.fromEntries(Object.keys(SETS).map((key) => [key, setting(key)]));
   const name = h("h2", {}), about = h("p", { class: "soft" });
-  const head = h("div", { class: "craft" }, name, how.el, about), own = [hull, g, rose, above, hydrogen, quantum, boost].map((d) => d.el);
+  const head = h("div", { class: "craft" }, name, how.el, about), own = [hull, ...Object.values(sets), g, rose, above, hydrogen, quantum, boost].map((d) => d.el);
   const el = h("section", { hidden: true }, head, h("div", { class: "tiles" }, own, body.map(([, r]) => r.el)), guns.el, lights.el);
   return { el, set(now) {
     el.hidden = !now;
@@ -205,8 +242,9 @@ export function instruments() {
     if (!craft) { for (const d of [...own, lights.el]) d.hidden = true; return; }
     hull.el.hidden = false;
     name.textContent = craft.name;
-    about.textContent = [craft.speed == null ? null : `${num(Math.round(craft.speed))} m/s`, craft.mode && `${craft.mode} mode`, craft.landed ? "Landed" : null, craft.gear && `Landing gear ${craft.gear}`, craft.doors && `Doors ${craft.doors}`].filter(Boolean).join(" · ");
+    about.textContent = [craft.speed == null ? null : `${num(Math.round(craft.speed))} m/s`, craft.landed ? "Landed" : null].filter(Boolean).join(" · ");
     about.hidden = !about.textContent;
+    sets.gear.set(craft.gear); sets.mode.set(craft.mode, craft.switching && "switching"); sets.doors.set(craft.doors); sets.lights.set(craft.lights ? "on" : "off");
     how.set(craft); hull.set(craft); g.set(craft, now.gravity); rose.set(craft); above.set(craft); lights.set(craft.lamps);
     hydrogen.set(craft.flies ? craft.hydrogen : null); // a ground vehicle's always reads 0
     quantum.set(craft.quantum);

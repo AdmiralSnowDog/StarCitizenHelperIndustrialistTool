@@ -41,19 +41,19 @@ SWITCH = {1: ("enabled", "bool"), 2: ("active", "bool")}
 GAUGE = {1: ("current", "float"), 2: ("max", "float")}
 LAMPS = ("Power", "Weapons", "Thrusters", "Shields", "Cooling", "Quantum drive", "Radar", "Proximity", "Hit", "Missile")
 LAMP = {1: ("ok", False), 2: ("off", False), 3: ("minor", True), 4: ("minor", False), 5: ("major", True), 6: ("major", False)}  # (state, flashing)
-GEAR = {1: "up", 2: "moving", 3: "down", 4: "moving"}
+GEAR = {1: "up", 2: "lowering", 3: "down", 4: "raising"}
 DOORS = {1: "open", 2: "closed"}
 SEATS = {6: "scanning", 7: "mining"}  # the operator modes SCHIT has something to say about
 MODES = {1: "Navigation", 2: "SCM", 3: "Stealth"}
 FRAME = {
     1: ("header", {1: ("sequence", "int"), 2: ("clock", "int")}),
     3: ("vehicle", {2: ("state", {
-        1: ("name", "text"), 2: ("class", "text"), 4: ("type", "int"), 11: ("health", "float"),
+        1: ("name", "text"), 2: ("class", "text"), 4: ("type", "int"), 5: ("lights", "bool"), 11: ("health", "float"),
         8: ("flight", {1: ("state", {1: ("landed", "bool"), 2: ("gear", "int")}), 2: ("settings", {1: ("coupled", SWITCH), 5: ("cruise", SWITCH)}), 3: ("instruments", {
             1: ("speed", "float"), 2: ("hydrogen", "float"), 3: ("quantum", "float"), 4: ("g", GAUGE), 5: ("boost", {1: ("engaged", "bool"), 3: ("left", "float"), 4: ("critical", "bool")}),
             6: ("altitude", "float"), 7: ("ground", "float"), 8: ("climb", "float"), 10: ("heading", "float")})}),
         6: ("doors", {1: ("open", "int")}), 7: ("lamps", {n: (name, "int") for n, name in enumerate(LAMPS, 1)}),
-        10: ("shields", {1: ("level", "float"), 2: ("faces", "floats")}), 12: ("mode", {1: ("mode", "int")}),
+        10: ("shields", {1: ("level", "float"), 2: ("faces", "floats")}), 12: ("mode", {1: ("mode", "int"), 2: ("ready", "bool")}),
         13: ("travel", {1: ("state", "int"), 4: ("to", NAME), 5: ("eta", "float")}),
     })}),
     6: ("actor", {
@@ -194,7 +194,9 @@ def simplify(frame, contract):
         out["ship"].update(  # a switch that is off and can't be used right now is sent empty: still off
             {k: None if switches is None else switches.get(k, {}).get("active", False) for k in ("coupled", "cruise")},
             faces=ship.get("shields", {}).get("faces", []), gear=GEAR.get(flight.get("state", {}).get("gear")), doors=DOORS.get(ship.get("doors", {}).get("open")),
-            mode=MODES.get(ship.get("mode", {}).get("mode")), g={"now": dials["g"].get("current", 0), "peak": dials["g"].get("max", 0)} if "g" in dials else None,
+            mode=MODES.get(ship.get("mode", {}).get("mode")), switching="mode" in ship and not ship["mode"].get("ready", False),
+            lights=ship.get("lights", False),  # off isn't sent
+            g={"now": dials["g"].get("current", 0), "peak": dials["g"].get("max", 0)} if "g" in dials else None,
             boost={"left": dials["boost"].get("left", 0), "engaged": dials["boost"].get("engaged", False), "critical": dials["boost"].get("critical", False)} if "boost" in dials else None,
             altitude=dials["altitude"] if near else None, ground=dials.get("ground", 0) if near else None, climb=dials.get("climb", 0) if near else None, heading=dials.get("heading", 0) if near else None,
             lamps=[{"name": name, "state": LAMP[lit][0], "flash": LAMP[lit][1]} for name in LAMPS if (lit := ship.get("lamps", {}).get(name)) in LAMP])

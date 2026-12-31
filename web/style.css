@@ -277,6 +277,15 @@ tr.pick { cursor: pointer; }
 .tile .mark { stroke: var(--soft); stroke-width: 2; } .tile .needle { fill: var(--ink); } .tile .peak, .tile .climb { fill: var(--warn); } .tile .ground { fill: var(--line); }
 .tile :is(g.turns, path.needle, .peak) { transform-origin: 100px 100px; transition: transform .3s linear; } .tile .slides { transition: transform .3s linear; }
 .tile .slides path.needle { transform-origin: 0 0; } .tile .climb { transform-origin: 158px 84px; }
+.tile.set strong { color: var(--soft); font-weight: 400; font-size: .75rem; } .tile.set figcaption { color: var(--ink); font-weight: 600; font-size: .9rem; }
+.tile.set .solid { fill: var(--mark); } .tile.set .body { fill: var(--page); stroke: var(--ink); stroke-width: 3; stroke-linejoin: round; }
+.tile.set .line { fill: none; stroke: var(--mark); stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; } .tile.set .thin { stroke-width: 2; } .tile.set .dashed { stroke-dasharray: 5 9; }
+.tile.set[data-now="off"] .line { stroke: var(--soft); } .tile.set[data-busy="true"] svg { opacity: .5; }
+.tile.set [class*="only-"] { visibility: hidden; }
+.tile[data-now="lowering"] .only-lowering, .tile[data-now="raising"] .only-raising, .tile[data-now="Navigation"] .only-Navigation, .tile[data-now="SCM"] .only-SCM, .tile[data-now="Stealth"] .only-Stealth, .tile[data-now="on"] .only-on, .tile[data-now="off"] .only-off { visibility: visible !important; }
+.tile :is(.legs, .door-left, .door-right) { transition: transform .5s ease; }
+.tile[data-now="up"] .legs { transform: translateY(-36px); } .tile:is([data-now="lowering"], [data-now="raising"]) .legs { transform: translateY(-17px); }
+.tile[data-now="open"] .door-left { transform: translateX(-23px); } .tile[data-now="open"] .door-right { transform: translateX(23px); }
 .money dd { font: var(--weight) 1.5rem/1.2 var(--head); font-variant-numeric: tabular-nums; }
 .plot { position: relative; margin: .9rem 0; padding: .6rem 0; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); }
 .plot svg { display: block; width: 100%; touch-action: pan-y; } .plot text { fill: var(--soft); font-size: 12px; font-variant-numeric: tabular-nums; }
@@ -307,10 +316,11 @@ tr.pick { cursor: pointer; }
 .fold { margin-top: 1rem; } .fold > summary { cursor: pointer; } .fold > summary h2 { display: inline; margin: 0 1rem 0 .2rem; }
 .adder { margin: .4rem 0; } .adder form { margin: .5rem 0; } .adder label { display: block; } .run .adder input { width: 100%; min-height: 40px; }
  .run p { margin: .3rem 0; } .run .link button { padding: .2rem .7rem; min-height: 32px; font-size: .85rem; }
-.run ol { list-style: none; margin: .5rem 0; padding: 0; display: flex; flex-wrap: wrap; gap: .5rem; }
-.run li { flex: 1 1 280px; padding: .45rem .8rem; background: var(--card); border: 2px solid var(--line); border-radius: var(--radius); } .run li.now { border-color: var(--good); } .run .done { font-size: .95rem; }
-.run .act { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .2rem .6rem; margin: .3rem 0; } .run .do { display: flex; gap: .3rem; }
-.run .do button { padding: .1rem .6rem; min-height: 28px; font-size: .8rem; } .run label { display: inline; } .run input { width: 5.2rem; min-height: 28px; padding: .1rem .4rem; }
+.run ol { list-style: none; margin: .4rem 0; padding: 0; display: flex; flex-wrap: wrap; align-items: flex-start; gap: .4rem; }
+.run li { flex: 1 1 200px; padding: .3rem .6rem; font-size: .9rem; line-height: 1.35; background: var(--card); border: 2px solid var(--line); border-radius: var(--radius); } .run li.now { border-color: var(--good); } .run .done { font-size: .95rem; }
+.run .act { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .1rem .5rem; margin: .15rem 0; } .run .do { display: flex; gap: .3rem; }
+.tools { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem 1rem; } .tools > button { padding: .1rem .7rem; min-height: 28px; font-size: .85rem; } .tools > button[hidden] { display: none; }
+.run .do button { padding: 0 .5rem; min-height: 26px; font-size: .8rem; } .run label { display: inline; } .run input { width: 5.2rem; min-height: 28px; padding: .1rem .4rem; }
 .lookup .asks { display: flex; flex-wrap: wrap; gap: 0 2rem; } .lookup .asks .filters { margin: .5rem 0; }
 .lookup .matches { display: flex; flex-wrap: wrap; gap: .4rem; } .lookup h3 { margin: .8rem 0 0; } .lookup p { margin: .3rem 0; }
 .versus { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: .7rem 1.4rem; margin: .7rem 0; }
