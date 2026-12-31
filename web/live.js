@@ -20,7 +20,7 @@ const fact = (name, value) => (value ? h("div", {}, h("dt", {}, name), h("dd", {
 const left = (n) => (n.contract?.ends ? Math.round((n.contract.ends - Date.now()) / 60000) * 60 : 0); // whole minutes, in seconds
 
 /* Everything `state` draws from. */
-const shown = (s) => { const n = s.now; return [n.where, n.ship && [n.ship.travel?.to, n.ship.travel && Math.round(n.ship.travel.eta || 0)], s.flown, n.balance, s.session?.gained, s.session?.hour, n.crime, n.armistice, n.breathable, n.contract, left(n)]; };
+const shown = (s) => { const n = s.now; return [n.where, !!n.ship, s.flown, n.balance, s.session?.gained, s.session?.hour, n.crime, n.armistice, n.breathable, n.contract, left(n)]; };
 
 function state(s) {
   const n = s.now, ship = n.ship, earned = s.session;
@@ -28,8 +28,7 @@ function state(s) {
   return [
     h("dl", { class: "facts" }, fact("Where", n.where.slice(-2).reverse().join(", ") || "Unknown"), fact("Ship", ship ? null : s.flown ? `On foot. Last flew ${s.flown}` : "On foot"),
       fact("Balance", `${num(n.balance)} aUEC`), fact("This session", earned && change(earned.gained)), fact("Per hour", earned?.hour != null ? change(earned.hour) : null), fact("CrimeStat", n.crime ? h("span", { class: "warn" }, num(n.crime)) : "None"), fact("Armistice zone", n.armistice ? "Yes" : "No"),
-      fact("Air", n.breathable == null ? null : n.breathable ? "Breathable" : h("span", { class: "warn" }, "Not breathable")),
-      fact("Quantum travel", ship?.travel ? `${ship.travel.to || "Under way"}${ship.travel.eta ? `, ${time(Math.round(ship.travel.eta))}` : ""}` : null)),
+      fact("Air", n.breathable == null ? null : n.breathable ? "Breathable" : h("span", { class: "warn" }, "Not breathable"))),
     n.contract && n.contract.title && [h("h2", {}, "Your contract"), h("p", {}, h("strong", {}, n.contract.title), n.contract.giver && `, for ${n.contract.giver}`),
       n.contract.objective && h("p", {}, n.contract.objective),
       h("p", { class: "soft" }, n.contract.total > 0 && `${n.contract.done} of ${plural(n.contract.total, "objective")} done. `, ends > 0 && `${time(ends)} left.`)],

@@ -16,7 +16,7 @@ import guide
 import sync
 
 API = os.environ.get("SCHIT_TRADE_API", "https://api.uexcorp.uk/2.0")
-SCHEMA = 8                     # raise when the shape of the file changes
+SCHEMA = 9                     # raise when the shape of the file changes
 PRICES_EVERY = 3600
 PLACES_EVERY = 7 * 24 * 3600   # terminals, distances, ships, refinery bonuses and the location guide
 TOO_OLD = 30 * 24 * 3600       # a price nobody has confirmed for this long isn't worth flying for
@@ -73,7 +73,7 @@ def craft(vehicles, wiki, spots):
         least, most = crew.get("min"), crew.get("max")
         one = {"name": name, "game": v.get("game_name") or "", "maker": maker.get("name") or "", "role": v.get("role") or v.get("career") or "",
                "crew": f"{least} to {most}" if least and most and least < most else str(most or least or ""), "length": (v.get("dimension") or {}).get("length"),
-               "hull": v.get("health"), "shield": v.get("shield_hp"), "guns": arms.get("pilot_dps"), "missiles": (arms.get("missiles") or {}).get("count") or 0,
+               "hull": v.get("health"), "shield": v.get("shield_hp"), "cover": v.get("shield_face_type"), "guns": arms.get("pilot_dps"), "missiles": (arms.get("missiles") or {}).get("count") or 0,
                "scm": speed.get("scm"), "top": speed.get("max"), "scu": v.get("cargo_capacity"), "buy": sold.get("buy"), "rent": sold.get("rent")}
         if name not in found or (one["buy"] and not found[name]["buy"]):  # the wiki lists a few twice
             found[name] = {"id": v["uuid"], **one}

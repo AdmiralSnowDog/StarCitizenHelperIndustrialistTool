@@ -43,21 +43,27 @@ LAMPS = ("Power", "Weapons", "Thrusters", "Shields", "Cooling", "Quantum drive",
 LAMP = {1: ("ok", False), 2: ("off", False), 3: ("minor", True), 4: ("minor", False), 5: ("major", True), 6: ("major", False)}  # (state, flashing)
 GEAR = {1: "up", 2: "lowering", 3: "down", 4: "raising"}
 DOORS = {1: "open", 2: "closed"}
+DRIVE = {1: "off", 2: "idle", 3: "aligning", 4: "traveling", 5: "cooling"}
+ASSISTS = ("gravity", "gsafe", "proximity")  # said only when off; the limiter, night vision and gimbal lock only when on
+SYSTEMS = ("Power plant", "Engines", "Weapons", "Coolers", "Life support", None, "Sensors", "Shields")  # a ship may have no gravity generator, and the game doesn't say so
+DRUGS = {1: "Mild", 2: "Intoxicated", 3: "Overdosed"}
+SHAKING = 0.1  # how hard the stick shaker must be going before we call it a stall warning
 SEATS = {6: "scanning", 7: "mining"}  # the operator modes SCHIT has something to say about
 MODES = {1: "Navigation", 2: "SCM", 3: "Stealth"}
 FRAME = {
     1: ("header", {1: ("sequence", "int"), 2: ("clock", "int")}),
     3: ("vehicle", {2: ("state", {
         1: ("name", "text"), 2: ("class", "text"), 4: ("type", "int"), 5: ("lights", "bool"), 11: ("health", "float"),
-        8: ("flight", {1: ("state", {1: ("landed", "bool"), 2: ("gear", "int")}), 2: ("settings", {1: ("coupled", SWITCH), 5: ("cruise", SWITCH)}), 3: ("instruments", {
+        8: ("flight", {1: ("state", {1: ("landed", "bool"), 2: ("gear", "int"), 3: ("vtol", "int"), 4: ("shape", "int")}),
+            2: ("settings", {1: ("coupled", SWITCH), 3: ("gravity", SWITCH), 4: ("gsafe", SWITCH), 5: ("cruise", SWITCH), 7: ("limiter", SWITCH), 8: ("proximity", SWITCH), 19: ("night", "bool")}), 3: ("instruments", {
             1: ("speed", "float"), 2: ("hydrogen", "float"), 3: ("quantum", "float"), 4: ("g", GAUGE), 5: ("boost", {1: ("engaged", "bool"), 3: ("left", "float"), 4: ("critical", "bool")}),
-            6: ("altitude", "float"), 7: ("ground", "float"), 8: ("climb", "float"), 10: ("heading", "float")})}),
-        6: ("doors", {1: ("open", "int")}), 7: ("lamps", {n: (name, "int") for n, name in enumerate(LAMPS, 1)}),
+            6: ("altitude", "float"), 7: ("ground", "float"), 8: ("climb", "float"), 9: ("air", "float"), 10: ("heading", "float")})}),
+        6: ("doors", {1: ("open", "int"), 2: ("lock", "int")}), 9: ("power", {n: (str(n), "bool") for n in range(1, 9)}), 7: ("lamps", {n: (name, "int") for n, name in enumerate(LAMPS, 1)}),
         10: ("shields", {1: ("level", "float"), 2: ("faces", "floats")}), 12: ("mode", {1: ("mode", "int"), 2: ("ready", "bool")}),
-        13: ("travel", {1: ("state", "int"), 4: ("to", NAME), 5: ("eta", "float")}),
+        13: ("travel", {1: ("state", "int"), 2: ("spool", "float"), 3: ("calibration", "float"), 4: ("to", NAME), 5: ("eta", "float"), 6: ("left", "double")}),
     })}),
     6: ("actor", {
-        1: ("vitals", {1: ("health", GAUGE), 2: ("oxygen", GAUGE), 3: ("food", GAUGE), 4: ("water", GAUGE), 8: ("gravity", "float")}),
+        1: ("vitals", {1: ("health", GAUGE), 2: ("oxygen", GAUGE), 3: ("food", GAUGE), 4: ("water", GAUGE), 5: ("temperature", GAUGE), 7: ("heart", "float"), 8: ("gravity", "float"), 9: ("pressure", "float"), 10: ("drugs", "int")}),
         2: ("state", {
             1: ("moving", "int"), 5: ("seat", "int"), 4: ("balance", "int"), 8: ("crime", "int"),
             6: ("location", {1: ("path", [NAME]), 2: ("law", NAME), 3: ("armistice", "bool")}),
@@ -65,12 +71,13 @@ FRAME = {
                 1: ("id", "text"), 2: ("title", "text"), 3: ("giver", "text"), 4: ("objective", {1: ("text", "text")}),
                 5: ("done", "int"), 6: ("total", "int"), 7: ("ends", "int")})}),
         }),
-        3: ("around", {3: ("breathable", "bool")}),
+        3: ("around", {1: ("temperature", "float"), 2: ("radiation", "float"), 3: ("breathable", "bool")}),
     }),
-    4: ("weapons", {3: ("group", "text"), 4: ("guns", [{1: ("name", "text"), 2: ("power", "bool"), 3: ("ready", "bool"), 4: ("chosen", "bool")}]), 5: ("pods", [{1: ("type", "int"), 2: ("left", "int")}])}),
+    7: ("feel", {5: ("shaker", "float")}),
+    4: ("weapons", {1: ("settings", {8: ("gimbals", "bool")}), 3: ("group", "text"), 4: ("guns", [{1: ("name", "text"), 2: ("power", "bool"), 3: ("ready", "bool"), 4: ("chosen", "bool")}]), 5: ("pods", [{1: ("type", "int"), 2: ("left", "int")}])}),
     9: ("game", {1: ("state", "int"), 2: ("menu", "bool")}),
 }
-SHIP, SEATED, IN_GAME, TRAVELING = 1, 3, 3, 4
+SHIP, SEATED, IN_GAME = 1, 3, 3
 
 
 def varint(data, at):
@@ -114,8 +121,8 @@ def read(data, shape):
             out[name] = value.decode("utf-8", "replace")
         elif kind == "floats":  # usually packed into one field, but one at a time is allowed too
             out.setdefault(name, []).extend(n if math.isfinite(n) else 0.0 for n, in struct.iter_unpack("<f", value))
-        elif kind == "float":
-            number = struct.unpack("<f", value)[0]
+        elif kind in ("float", "double"):
+            number = struct.unpack("<f" if kind == "float" else "<d", value)[0]
             out[name] = number if math.isfinite(number) else 0.0
         elif kind == "bool":
             out[name] = bool(value)
@@ -128,6 +135,8 @@ def alerts(now, clock):
     """What needs attention, most urgent first. `clock` is the game's time in milliseconds, the one contracts end by."""
     found, ship, body, contract = [], now["ship"], now["body"] or {}, now["contract"]
     gauges = [("food", "Food", body.get("food")), ("water", "Water", body.get("water"))]
+    if ship and ship["stalling"]:
+        found.append({"what": "stall", "urgent": True, "text": "Stall warning: the ship is close to losing lift or flying dangerously"})
     if ship and ship["flies"]:  # a ground vehicle's hydrogen always reads 0
         gauges = [("quantum", "Quantum fuel", ship["quantum"]), ("hydrogen", "Hydrogen fuel", ship["hydrogen"]), *gauges]
     if now["breathable"] is False:
@@ -165,6 +174,16 @@ def arms(said):
     return {"group": said.get("group", ""), "guns": [{"name": name, "states": states} for name, states in guns.items()], "decoys": pods.get(1), "noise": pods.get(2)}
 
 
+def unusual(ship, weapons):
+    """Anything about how the ship is set up that isn't its everyday state. An assist the ship doesn't have, or can't use now, isn't "off"."""
+    flight = ship.get("flight", {})
+    state, switches = flight.get("state", {}), flight.get("settings", {})
+    off = lambda name: switches.get(name, {}).get("enabled", False) and not switches[name].get("active", False)
+    said = {"vtol": state.get("vtol") in (2, 3, 4), "shape": state.get("shape") in (2, 4), "limiter": switches.get("limiter", {}).get("active", False),
+            "night": switches.get("night", False), "gimbals": weapons.get("settings", {}).get("gimbals", False)}
+    return [name for name, on in said.items() if on] + [f"{name}-off" for name in ASSISTS if off(name)]
+
+
 def simplify(frame, contract):
     """What the page shows. Protocol Buffers leaves out zeros, so a missing number inside a part that is there means 0."""
     actor, ship = frame.get("actor"), frame.get("vehicle", {}).get("state")
@@ -175,9 +194,12 @@ def simplify(frame, contract):
     location = state.get("location", {})
     out.update(where=[p.get("name", "") for p in location.get("path", []) if p.get("name")], law=location.get("law", {}).get("name"),
                armistice=location.get("armistice", False), balance=state.get("balance", 0), crime=state.get("crime", 0), seated=state.get("moving") == SEATED)
-    out["body"] = {k: min(1, max(0, g.get("current", 0) / g["max"])) for k, g in vitals.items() if k != "gravity" and g.get("max")}
+    out["body"] = {k: min(1, max(0, g.get("current", 0) / g["max"])) for k in ("health", "oxygen", "food", "water") if (g := vitals.get(k, {})).get("max")}
     out["gravity"] = vitals.get("gravity", 0) if vitals else None
     out["seat"], out["weapons"] = SEATS.get(state.get("seat")), arms(frame["weapons"]) if "weapons" in frame else None
+    around = actor.get("around")
+    out["person"] = {"temperature": vitals["temperature"].get("current", 0) if "temperature" in vitals else None, "heart": vitals.get("heart"), "drugs": DRUGS.get(vitals.get("drugs")),
+                     "outside": around.get("temperature", 0) if around is not None else None, "radiation": around.get("radiation", 0) if around is not None else None, "pressure": vitals.get("pressure", 0) if vitals else None}
     if "around" in actor:  # the air where the player stands. The game doesn't say whether the helmet is on.
         out["breathable"] = actor["around"].get("breathable", False)
     if ship is not None:
@@ -186,17 +208,20 @@ def simplify(frame, contract):
         out["ship"] = {"name": ship.get("name") or ship.get("class") or "Unknown", "flies": ship.get("type") == SHIP, "landed": flight.get("state", {}).get("landed", False),
                        "health": ship.get("health"), "shields": ship["shields"].get("level", 0) if "shields" in ship else None,
                        "hydrogen": dials.get("hydrogen", 0) if dials is not None else None, "quantum": dials.get("quantum") if dials is not None else None,
-                       "speed": dials.get("speed", 0) if dials is not None else None,
-                       "travel": {"to": travel.get("to", {}).get("name"), "eta": travel.get("eta")} if travel.get("state") == TRAVELING else None}
+                       "speed": dials.get("speed", 0) if dials is not None else None}
         dials = dials or {}
         near = "altitude" in dials  # only sent near a planet, and the height and heading mean nothing elsewhere
         switches = flight.get("settings") if out["ship"]["flies"] else None
         out["ship"].update(  # a switch that is off and can't be used right now is sent empty: still off
             {k: None if switches is None else switches.get(k, {}).get("active", False) for k in ("coupled", "cruise")},
-            faces=ship.get("shields", {}).get("faces", []), gear=GEAR.get(flight.get("state", {}).get("gear")), doors=DOORS.get(ship.get("doors", {}).get("open")),
+            faces=ship.get("shields", {}).get("faces", []), gear=GEAR.get(flight.get("state", {}).get("gear")),
+            doors="locked" if ship.get("doors") == {"open": 2, "lock": 2} else DOORS.get(ship.get("doors", {}).get("open")),
             mode=MODES.get(ship.get("mode", {}).get("mode")), switching="mode" in ship and not ship["mode"].get("ready", False),
             lights=ship.get("lights", False),  # off isn't sent
-            g={"now": dials["g"].get("current", 0), "peak": dials["g"].get("max", 0)} if "g" in dials else None,
+            unusual=unusual(ship, frame.get("weapons", {})), stalling=frame.get("feel", {}).get("shaker", 0) >= SHAKING and not out["ship"]["landed"],
+            unpowered=[name for n, name in enumerate(SYSTEMS, 1) if name and not ship["power"].get(str(n), False)] if "power" in ship else [],
+            drive={"state": DRIVE.get(travel.get("state")), "spool": travel.get("spool", 0), "calibration": travel.get("calibration", 0), "to": travel.get("to", {}).get("name"), "eta": travel.get("eta"), "left": travel.get("left")},
+            air=dials.get("air", 0), g={"now": dials["g"].get("current", 0), "peak": dials["g"].get("max", 0)} if "g" in dials else None,
             boost={"left": dials["boost"].get("left", 0), "engaged": dials["boost"].get("engaged", False), "critical": dials["boost"].get("critical", False)} if "boost" in dials else None,
             altitude=dials["altitude"] if near else None, ground=dials.get("ground", 0) if near else None, climb=dials.get("climb", 0) if near else None, heading=dials.get("heading", 0) if near else None,
             lamps=[{"name": name, "state": LAMP[lit][0], "flash": LAMP[lit][1]} for name in LAMPS if (lit := ship.get("lamps", {}).get(name)) in LAMP])

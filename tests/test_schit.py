@@ -227,12 +227,13 @@ class Trade(unittest.TestCase):
                     ask(**bad)
 
     def test_craft(self):
-        wiki = [{"uuid": "u1", "name": "MISC Prospector", "game_name": "MISC Prospector", "manufacturer": {"code": "MISC", "name": "Musashi"}, "crew": {"min": 1, "max": 1}, "health": 900, "speed": {"scm": 200, "max": 1000}, "weaponry": {"pilot_dps": 50.5, "missiles": {"count": 4}}},
+        wiki = [{"uuid": "u1", "name": "MISC Prospector", "game_name": "MISC Prospector", "manufacturer": {"code": "MISC", "name": "Musashi"}, "crew": {"min": 1, "max": 1}, "health": 900, "shield_face_type": "Quadrant", "speed": {"scm": 200, "max": 1000}, "weaponry": {"pilot_dps": 50.5, "missiles": {"count": 4}}},
                 {"uuid": "u2", "name": "Big", "crew": {"min": 2, "max": 5}}, {"uuid": "u3", "name": "Big", "crew": {"min": 2, "max": 5}}]
         sale = lambda name, price, how="buy": {"name": name, "price": price, "how": how}
         spots = [{"id": "c1", "name": "Here", "vehicles": [sale("Prospector", 90), sale("Prospector", 5, "rent")]}, {"id": "c2", "name": "There", "vehicles": [sale("Prospector", 80), sale("Big One", 7)]}]
         big, miner = trade.craft([{"uuid": "u2", "name": "Big One"}, {"uuid": "", "name": "Other"}], wiki, spots)
         self.assertEqual((miner["name"], miner["buy"], miner["rent"]["id"], miner["crew"], miner["guns"], miner["missiles"], miner["scm"]), ("Prospector", {"id": "c2", "place": "There", "price": 80}, "c1", "1", 50.5, 4, 200))
+        self.assertEqual((miner["cover"], big["cover"]), ("Quadrant", None))
         self.assertEqual((big["crew"], big["buy"]["price"], big["hull"], big["rent"]), ("2 to 5", 7, None, None), "what nobody listed stays unknown")
 
     def test_download(self):
@@ -414,11 +415,11 @@ def pb(*fields):
     return out
 
 
-def frame(sequence=1, path=("Stanton", "Hurston", "Everus Harbor"), balance=5000, contract=None, ship="RSI Hauler", state=3, vitals=(), around=None, crime=0, fuel=(0.5,), kind=1, clock=0, dials=(), more=(), settings=None, weapons=None, seat=0):
+def frame(sequence=1, path=("Stanton", "Hurston", "Everus Harbor"), balance=5000, contract=None, ship="RSI Hauler", state=3, vitals=(), around=None, crime=0, fuel=(0.5,), kind=1, clock=0, dials=(), more=(), settings=None, weapons=None, seat=0, shaker=0.0):
     where = pb(*[(1, pb((1, "x"), (2, p))) for p in path], (3, True))
     actor = pb((1, pb((1, pb((1, 50.0), (2, 100.0))), *vitals)), (2, pb((1, 3), (4, balance), (5, seat), (6, where), (8, crime), *([(7, contract)] if contract else []))), *([(3, around)] if around is not None else []))
     vehicle = pb((2, pb((1, ship or ""), (4, kind), (8, pb((3, pb((1, 120.0), *enumerate(fuel, 2), *dials)), (1, pb((1, False), (2, 3))), *([(2, settings)] if settings else []))), (10, pb((1, 0.25))), *more, (99, "new in a later version"))))
-    return pb((1, pb((1, sequence), (2, clock))), (9, pb((1, state))), (6, actor), *([(3, vehicle)] if ship else []), *([(4, weapons)] if weapons else []))
+    return pb((1, pb((1, sequence), (2, clock))), (9, pb((1, state))), (6, actor), *([(3, vehicle)] if ship else []), *([(4, weapons)] if weapons else []), *([(7, pb((5, shaker)))] if shaker else []))
 
 
 class Live(unittest.TestCase):
@@ -495,6 +496,29 @@ class Live(unittest.TestCase):
             self.assertEqual((ship["coupled"], ship["cruise"]), (coupled, cruise))
         self.game.hear(frame(settings=pb((1, on)), kind=2))
         self.assertIsNone(self.game.snapshot()["now"]["ship"]["coupled"], "a ground vehicle")
+
+    def test_unusual_settings_and_power(self):
+        on, off = pb((1, True), (2, True)), pb((1, True))
+        def ship(settings=None, state=(), weapons=None, more=(), kind=1):
+            self.game.hear(frame(settings=settings and pb(*settings), weapons=weapons, more=[*more, *([(8, pb((1, pb(*state))))] if state else [])], kind=kind))
+            return self.game.snapshot()["now"]["ship"]
+        self.assertEqual((ship()["unusual"], ship()["unpowered"], ship()["drive"]["state"]), ([], [], None), "nothing sent, nothing claimed")
+        self.assertEqual(ship([(3, on), (4, on), (7, off), (8, on)], [(3, 1), (4, 3)])["unusual"], [], "the everyday state")
+        self.assertEqual(ship([(3, off), (4, off), (7, on), (8, b""), (19, True)], [(3, 3), (4, 2)], pb((1, pb((8, True)))))["unusual"], ["vtol", "shape", "limiter", "night", "gimbals", "gravity-off", "gsafe-off"], "an assist that can't be used isn't off")
+        self.assertEqual(ship(more=[(9, pb((1, True), (2, True), (4, True), (5, True), (7, True)))])["unpowered"], ["Weapons", "Shields"])
+        self.assertEqual([ship(more=[(6, pb((1, o), (2, 2)))])["doors"] for o in (1, 2)], ["open", "locked"])
+
+    def test_the_quantum_drive(self):
+        self.game.hear(frame(more=[(13, pb((1, 4), (2, 1.0), (4, pb((1, "x"), (2, "Crusader"))), (5, 90.0)) + bytes([6 << 3 | 1]) + struct.pack("<d", 2.5e10))]))
+        self.assertEqual(self.game.snapshot()["now"]["ship"]["drive"], {"state": "traveling", "spool": 1, "calibration": 0, "to": "Crusader", "eta": 90, "left": 2.5e10})
+
+    def test_the_player_and_stalls(self):
+        self.game.hear(frame(vitals=[(5, pb((1, 37.0), (2, 42.0))), (7, 82.0), (9, 0.5), (10, 1)], around=pb((1, -40.0), (3, True))))
+        now = self.game.snapshot()["now"]
+        self.assertEqual((now["person"], now["body"]), ({"temperature": 37, "heart": 82, "drugs": "Mild", "outside": -40, "radiation": 0, "pressure": 0.5}, {"health": 0.5}))
+        self.game.hear(frame())
+        self.assertEqual([self.game.snapshot()["now"]["person"][k] for k in ("temperature", "heart", "drugs", "outside", "radiation")], [None] * 5)
+        self.assertEqual([[a[0] for a in self.alerts(shaker=s)] for s in (0.05, 0.6)], [[], ["stall"]])
 
     def test_weapons(self):
         gun = lambda name, power, ready: (4, pb((1, name), (2, power), (3, ready), (4, True)))

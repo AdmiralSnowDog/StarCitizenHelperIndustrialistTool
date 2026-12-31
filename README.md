@@ -33,10 +33,10 @@ Without Docker: `python3 service.py` (Python 3.9 or newer). Only the Live page n
   major stations, planets and moons, or Lagrange points.
 - **Trade**: the most profitable cargo runs for your ship, cargo space and budget, per run and per hour. Search for a cargo by name or type. Buy and sell anywhere, in one solar system, around one planet, or at one place, and only at cities, Lagrange stations, other stations or surfaces, in lawful or lawless space. Load up to six routes into the Live page: it works out the best order of stops that fits your hold, and follows you from buying to selling. The contract you track joins the plan when its objective names a place, and you can add other mission cargo by hand.
 - **Live**: your own game as you play. Where you are, your balance and tracked contract, drawn dials for your ship (hull, each shield,
-  landing gear, flight mode, doors, headlights, G-force, heading, height, fuel, boost, weapons,
-  countermeasures and warning lamps) and your health, with the nearest services, the best
-  trades from there and the blueprints the contract can award. While you scan or mine, it lists the rocks around you and the number each shows on your scanner. A switch at the top turns telemetry off and on without forgetting the passphrase. Look up any ship by name to compare it with yours, or open a player's public RSI page from their handle. It graphs your balance this session, with what you
-  earned and spent, when and where. An hour away from the game, or restarting SCHIT, starts a new session. Pick a ship to see its trades before you call it up. It warns you when fuel, food or water is low, when your tracked contract
+  landing gear, flight mode, doors, headlights, anything set unusually such as G-safe off, G-force, heading, height, fuel, quantum drive, boost, weapons,
+  countermeasures and warning lamps) and your health, temperature and surroundings, with the nearest services, the best
+  trades from there and the blueprints the contract can award. While you scan or mine, it lists the rocks around you and the number each shows on your scanner. A switch at the top turns telemetry off and on without forgetting the passphrase. Look up any ship by name to compare it with yours, including whether its shield is one bubble or four sides, or open a player's public RSI page from their handle. It graphs your balance this session, with what you
+  earned and spent, when and where. An hour away from the game, or restarting SCHIT, starts a new session. Pick a ship to see its trades before you call it up. It warns you of a stall, when fuel, food or water is low, when your tracked contract
   is about to run out, and when you have a CrimeStat, and when the air around you isn't breathable. The game
   doesn't share whether your helmet is on. Setup is below.
 - **Halo maps**: Aaron Halo (Stanton), Glaciem Ring and Keeger Belt (Nyx), and Akiro Cluster (Pyro).

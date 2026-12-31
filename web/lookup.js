@@ -13,6 +13,10 @@ function compare(ship, own) {
     return h("div", {}, h("dt", {}, name), h("dd", {}, h("b", {}, said(ship[key], unit)), own && [bar(ship[key], most), bar(own[key], most, true), h("span", {}, `Yours: ${said(own[key], unit)}`)])); }));
 }
 
+/* How the shield is split up. A bubble is one strength for every direction. */
+const COVER = { Bubble: "one bubble, the same all round", Quadrant: "four sides: front, back, left and right" };
+const cover = (ship) => COVER[ship.cover] || ship.cover;
+
 const deal = (word, d) => d && h("p", {}, `${word} from ${num(d.price)} aUEC at `, link("location", d.id, d.place));
 
 export function lookup() {
@@ -26,7 +30,7 @@ export function lookup() {
     picked = ship; typed.value = ship.name; matches.replaceChildren(); note.textContent = "";
     const own = ships.find((s) => s.game === flown), same = own?.id === ship.id;
     const about = [ship.maker, ship.role, ship.crew && `Crew of ${ship.crew}`, ship.length && `${num(Math.round(ship.length))} m long`, ship.missiles > 0 && `${num(ship.missiles)} missiles`].filter(Boolean);
-    card.replaceChildren(...[h("h3", {}, ship.name), h("p", { class: "soft" }, about.join(" · ")), compare(ship, same ? null : own), deal("Buy", ship.buy), deal("Rent", ship.rent),
+    card.replaceChildren(...[h("h3", {}, ship.name), h("p", { class: "soft" }, about.join(" · ")), compare(ship, same ? null : own), ship.cover && h("p", {}, h("strong", {}, "Shield type: "), cover(ship), !same && own?.cover && `. Yours: ${cover(own)}`), deal("Buy", ship.buy), deal("Rent", ship.rent),
       h("p", { class: "small soft" }, `Figures are for the stock ship${own && !same ? `, next to a stock ${own.name}` : ""}. The one you meet may be fitted differently.`)].filter(Boolean));
   };
   const find = () => {
