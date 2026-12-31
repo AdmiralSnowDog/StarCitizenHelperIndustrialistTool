@@ -330,10 +330,10 @@ def pb(*fields):
     return out
 
 
-def frame(sequence=1, path=("Stanton", "Hurston", "Everus Harbor"), balance=5000, contract=None, ship="RSI Hauler", state=3, vitals=(), around=None, crime=0, fuel=(0.5,), kind=1, clock=0):
+def frame(sequence=1, path=("Stanton", "Hurston", "Everus Harbor"), balance=5000, contract=None, ship="RSI Hauler", state=3, vitals=(), around=None, crime=0, fuel=(0.5,), kind=1, clock=0, dials=(), more=(), settings=None):
     where = pb(*[(1, pb((1, "x"), (2, p))) for p in path], (3, True))
     actor = pb((1, pb((1, pb((1, 50.0), (2, 100.0))), *vitals)), (2, pb((1, 3), (4, balance), (6, where), (8, crime), *([(7, contract)] if contract else []))), *([(3, around)] if around is not None else []))
-    vehicle = pb((2, pb((1, ship or ""), (4, kind), (8, pb((3, pb((1, 120.0), *enumerate(fuel, 2))))), (10, pb((1, 0.25))), (99, "new in a later version"))))
+    vehicle = pb((2, pb((1, ship or ""), (4, kind), (8, pb((3, pb((1, 120.0), *enumerate(fuel, 2), *dials)), (1, pb((1, False), (2, 3))), *([(2, settings)] if settings else []))), (10, pb((1, 0.25))), *more, (99, "new in a later version"))))
     return pb((1, pb((1, sequence), (2, clock))), (9, pb((1, state))), (6, actor), *([(3, vehicle)] if ship else []))
 
 
@@ -379,6 +379,31 @@ class Live(unittest.TestCase):
         self.assertEqual(ends(59), [("contract", True, "Your contract runs out in less than a minute")])
         self.assertEqual(self.alerts(clock=clock, contract=pb((1, 1), (2, pb((2, "No limit"))))), [])
 
+    def test_the_ship_s_dials(self):
+        self.game.hear(frame())
+        ship = self.game.snapshot()["now"]["ship"]
+        self.assertEqual([ship[k] for k in ("faces", "g", "boost", "altitude", "ground", "climb", "heading", "doors", "mode", "lamps")], [[], None, None, None, None, None, None, None, None, []])
+        faces = (10, pb((2, struct.pack("<4f", 1, 0, 0.5, 0.25))))
+        dials = [(4, pb((1, 1.5), (2, 4.0))), (5, pb((3, 0.75), (4, True))), (6, 900.0), (7, 40.0), (8, -2.5)]
+        self.game.hear(frame(2, dials=dials, vitals=[(8, 0.5)], more=[faces, (6, pb((1, 1))), (7, pb((1, 1), (6, 2), (10, 5), (3, 77))), (12, pb((1, 2)))]))
+        now = self.game.snapshot()["now"]
+        ship = now["ship"]
+        self.assertEqual((ship["faces"], ship["shields"], now["gravity"], now["body"]), ([1, 0, 0.5, 0.25], 0.25, 0.5, {"health": 0.5}), "faces with a zero among them")
+        self.assertEqual((ship["g"], ship["boost"]), ({"now": 1.5, "peak": 4.0}, {"left": 0.75, "engaged": False, "critical": True}))
+        self.assertEqual((ship["altitude"], ship["ground"], ship["climb"], ship["heading"]), (900, 40, -2.5, 0), "due north isn't sent")
+        self.assertEqual((ship["gear"], ship["doors"], ship["mode"]), ("down", "open", "SCM"))
+        self.assertEqual([(l["name"], l["state"], l["flash"]) for l in ship["lamps"]], [("Power", "ok", False), ("Quantum drive", "off", False), ("Missile", "major", True)], "an unknown state is left out")
+        self.assertEqual(live.read(pb((2, 1.0), (2, 0.5)), {2: ("faces", "floats")}), {"faces": [1.0, 0.5]})
+
+    def test_coupled_and_cruise(self):
+        on, off = pb((1, True), (2, True)), pb((1, True))
+        for settings, coupled, cruise in ((None, None, None), (pb((1, on), (5, off)), True, False), (pb((1, off), (5, on)), False, True), (pb((1, b""), (5, on)), False, True), (pb((5, on)), False, True)):
+            self.game.hear(frame(settings=settings))
+            ship = self.game.snapshot()["now"]["ship"]
+            self.assertEqual((ship["coupled"], ship["cruise"]), (coupled, cruise))
+        self.game.hear(frame(settings=pb((1, on)), kind=2))
+        self.assertIsNone(self.game.snapshot()["now"]["ship"]["coupled"], "a ground vehicle")
+
     def test_session_earnings(self):
         clock, n = [1000.0], [0]
 
@@ -393,10 +418,18 @@ class Live(unittest.TestCase):
             self.assertIsNone(play(3, 0), "the balance hasn't arrived")
             self.assertEqual(play(0, 5000), (0, 0, None))
             self.assertEqual(play(300, 4000), (-1000, 300, None), "too early for a figure per hour")
+            got = self.game.money()
+            self.assertEqual((got["start"], got["earned"], got["spent"], [(c["amount"], c["balance"], c["where"]) for c in got["changes"]]), (5000, 0, 1000, [(-1000, 4000, "Everus Harbor")]))
             self.assertEqual(play(5, 0), (-1000, 300, None), "a missing balance isn't a loss")
             self.assertEqual(play(900, 8000, state=1), (-1000, 300, None), "the menus don't count as playing")
             self.assertEqual(play(301, 8000), (3000, 600, 18000))
             self.assertEqual(play(59, 8000), (3000, 659, 18000), "it holds still for a minute at a time")
+            self.assertEqual((self.game.money()["earned"], self.game.money()["spent"]), (4000, 1000))
+            self.assertEqual(play(1, 3000), (-2000, 660, None), "no rate while behind")
+            with mock.patch.object(live, "CHANGES", 2):
+                play(1, 3500), play(1, 3600)
+            got = self.game.money()
+            self.assertEqual((got["trimmed"], got["earned"], got["spent"], sum(c["amount"] for c in got["changes"][-2:])), (True, 4600, 6000, 600), "totals outlive the oldest changes")
             clock[0] += live.AWAY + 1
             self.assertEqual(play(0, 9000), (0, 0, None), "a new session")
             self.game.forget()

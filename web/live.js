@@ -1,8 +1,9 @@
 import { h, api, num, table, link, time, plural } from "/app.js";
+import { instruments } from "/instruments.js";
+import { change, money } from "/money.js";
 
-/* The page asks for the game's state once a second, and for advice only when something it depends on has changed. */
+/* The page asks for the game's state once a second, or four times while you sit in a ship so its dials move smoothly, and for advice only when something it depends on has changed. */
 
-const share = (n) => `${Math.round(n * 100)}%`;
 const send = async (path, body) => {
   const r = await fetch(`/api/live/${path}`, { method: "POST", headers: { "X-SCHIT": "1", "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
   const data = await r.json().catch(() => ({ error: "The server sent something unreadable." }));
@@ -18,23 +19,16 @@ function form(fields, button, done) {
   } }, h("div", { class: "filters" }, fields, h("button", {}, button)), note);
 }
 
-const gauge = (name, value) => (value == null ? null : h("div", { class: "gauge" }, h("span", {}, name), h("strong", {}, share(value)),
-  h("meter", { min: 0, max: 1, low: 0.25, high: 0.5, optimum: 1, value, "aria-label": name })));
 const fact = (name, value) => (value ? h("div", {}, h("dt", {}, name), h("dd", {}, value)) : null);
-
-const change = (n) => `${n > 0 ? "+" : n < 0 ? "−" : ""}${num(Math.abs(n))} aUEC`;
 
 function state(s) {
   const n = s.now, ship = n.ship, earned = s.session;
   const ends = n.contract?.ends ? Math.round((n.contract.ends - Date.now()) / 60000) * 60 : 0;
   return [
-    h("dl", { class: "facts" }, fact("Where", n.where.slice(-2).reverse().join(", ") || "Unknown"), fact("Ship", ship ? ship.name : s.flown ? `On foot. Last flew ${s.flown}` : "On foot"),
+    h("dl", { class: "facts" }, fact("Where", n.where.slice(-2).reverse().join(", ") || "Unknown"), fact("Ship", ship ? null : s.flown ? `On foot. Last flew ${s.flown}` : "On foot"),
       fact("Balance", `${num(n.balance)} aUEC`), fact("This session", earned && change(earned.gained)), fact("Per hour", earned?.hour != null ? change(earned.hour) : null), fact("CrimeStat", n.crime ? h("span", { class: "warn" }, num(n.crime)) : "None"), fact("Armistice zone", n.armistice ? "Yes" : "No"),
       fact("Air", n.breathable == null ? null : n.breathable ? "Breathable" : h("span", { class: "warn" }, "Not breathable")),
-      fact("Speed", ship?.speed != null ? `${num(Math.round(ship.speed))} m/s` : null),
       fact("Quantum travel", ship?.travel ? `${ship.travel.to || "Under way"}${ship.travel.eta ? `, ${time(Math.round(ship.travel.eta))}` : ""}` : null)),
-    h("div", { class: "gauges" }, ship ? [gauge("Ship health", ship.health), gauge("Shields", ship.shields), gauge("Hydrogen", ship.hydrogen), gauge("Quantum fuel", ship.quantum)] : null,
-      [["Health", "health"], ["Oxygen", "oxygen"], ["Food", "food"], ["Water", "water"]].map(([name, key]) => gauge(name, n.body?.[key]))),
     n.contract && n.contract.title && [h("h2", {}, "Your contract"), h("p", {}, h("strong", {}, n.contract.title), n.contract.giver && `, for ${n.contract.giver}`),
       n.contract.objective && h("p", {}, n.contract.objective),
       h("p", { class: "soft" }, n.contract.total > 0 && `${n.contract.done} of ${plural(n.contract.total, "objective")} done. `, ends > 0 && `${time(ends)} left.`)],
@@ -97,15 +91,16 @@ export async function showLive() {
     }
     routes.replaceChildren(...trades(a.trade).flat(9).filter(Boolean));
   };
-  const page = h("div", {}, h("h1", {}, "Live"), line, alarm, top, bottom, market, setup);
-  let key = "", asked = 0, setupFor = "", refuel = null;
-  const warn = (now) => redraw(alarm, now && [now.alerts, refuel], warnings(now?.alerts || [], refuel));
+  const dials = instruments(), purse = money();
+  const page = h("div", {}, h("h1", {}, "Live"), line, alarm, top, dials.el, market, purse.el, bottom, setup);
+  let key = "", seated = false, asked = 0, setupFor = "", refuel = null;
+  const warn = (now) => { dials.set(now); redraw(alarm, now && [now.alerts, refuel], warnings(now?.alerts || [], refuel)); };
 
   const tick = async () => {
     let s;
     try { s = await api("live"); } catch (e) {
       const unpaired = e.message.includes("paired");
-      top.replaceChildren(); bottom.replaceChildren(); showTrades(null); key = ""; refuel = null; warn(null);
+      top.replaceChildren(); bottom.replaceChildren(); showTrades(null); purse.set(null); key = ""; refuel = null; warn(null);
       line.textContent = unpaired ? "This device isn't paired yet. On the computer SCHIT runs on, open Live and press “Show a code”." : e.message;
       if (unpaired && setupFor !== "pair") {
         setupFor = "pair";
@@ -118,15 +113,17 @@ export async function showLive() {
     const playing = s.now?.playing;
     line.className = playing ? "good" : "soft";
     line.textContent = playing ? "Connected to the game" : s.problem || words[s.status];
+    seated = Boolean(playing && s.now.ship);
     warn(playing ? s.now : null);
     top.replaceChildren(...(playing ? state(s).flat(9).filter(Boolean) : []));
-    const next = playing ? JSON.stringify([s.now.where, s.flown, s.now.balance, s.now.contract?.id, s.now.contract?.title, picked()]) : "";
-    if (!next) { bottom.replaceChildren(); showTrades(null); key = ""; refuel = null; }
+    const next = playing ? JSON.stringify([s.now.where, s.flown, s.now.balance, s.now.contract?.id, s.now.contract?.title, picked(), s.session?.began, s.session?.earned, s.session?.spent]) : "";
+    purse.pass();
+    if (!next) { bottom.replaceChildren(); showTrades(null); purse.set(null); key = ""; refuel = null; }
     else if (next !== key && Date.now() - asked > 3000) {
       const mine = asked = Date.now();
       try { const a = await api("live/nearby", { ship: picked() });
         if (asked !== mine) return; // another ship was picked meanwhile
-        bottom.replaceChildren(...advice(a).flat(9).filter(Boolean)); showTrades(a); key = next; refuel = a.nearest?.find((n) => n.service === "refuel"); warn(s.now); } catch { /* the next tick tries again */ }
+        bottom.replaceChildren(...advice(a).flat(9).filter(Boolean)); showTrades(a); purse.set(a.money); key = next; refuel = a.nearest?.find((n) => n.service === "refuel"); warn(s.now); } catch { /* the next tick tries again */ }
     }
     const want = s.tablet ? "none" : `${s.ready}${s.address}${s.tablets}`;
     if (want !== setupFor && !setup.contains(document.activeElement)) { setupFor = want; setup.replaceChildren(...(s.tablet ? [] : controls(s))); }
@@ -153,7 +150,7 @@ export async function showLive() {
   };
 
   await tick();
-  const again = async () => { if (page.isConnected) { if (!document.hidden) await tick().catch(() => {}); setTimeout(again, 1000); } };
+  const again = async () => { if (page.isConnected) { if (!document.hidden) await tick().catch(() => {}); setTimeout(again, seated ? 250 : 1000); } };
   setTimeout(again, 1000);
   return page;
 }

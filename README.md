@@ -32,9 +32,10 @@ Without Docker: `python3 service.py` (Python 3.9 or newer). Only the Live page n
 - **Locations**: search by service ("refinery", "ground vehicles") or by place, moon or shop, and see what each location has. Filter by
   major stations, planets and moons, or Lagrange points.
 - **Trade**: the most profitable cargo runs for your ship, cargo space and budget, per run and per hour.
-- **Live**: your own game as you play. Where you are, your ship, balance and tracked contract, with the nearest services, the best
-  trades from there and the blueprints the contract can award. It shows how much your balance has changed this session, and per hour of
-  play after ten minutes; purchases count against it, and an hour away from the game starts a new session. Pick a ship to see its trades before you call it up. It warns you when fuel, food or water is low, when your tracked contract
+- **Live**: your own game as you play. Where you are, your balance and tracked contract, drawn dials for your ship (hull, each shield,
+  G-force, heading, height, fuel, boost and warning lamps) and your health, with the nearest services, the best
+  trades from there and the blueprints the contract can award. It graphs your balance this session, with what you
+  earned and spent, when and where. An hour away from the game, or restarting SCHIT, starts a new session. Pick a ship to see its trades before you call it up. It warns you when fuel, food or water is low, when your tracked contract
   is about to run out, and when you have a CrimeStat, and when the air around you isn't breathable. The game
   doesn't share whether your helmet is on. Setup is below.
 - **Halo maps**: Aaron Halo (Stanton), Glaciem Ring and Keeger Belt (Nyx), and Akiro Cluster (Pyro).

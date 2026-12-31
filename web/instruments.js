@@ -1,0 +1,197 @@
+import { h, num } from "/app.js";
+
+/* The Live page's drawn instruments. Each is built once and then only moved, so its needles and arcs glide between readings.
+   All of it is our own drawing: CIG's terms allow no game artwork here. */
+
+export function s(tag, attrs = {}, ...kids) {
+  const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs)) if (v != null) el.setAttribute(k, v);
+  el.append(...kids.flat(9).filter((x) => x != null && x !== false));
+  return el;
+}
+
+const percent = (n) => `${Math.round(n * 100)}%`;
+const unit = (n) => Math.min(1, Math.max(0, n));
+const dashes = (n) => (n > 0.995 ? "100 0" : `${n * 100} 100`); // a full ring has no seam
+const level = (n) => (Math.round(n * 100) <= 10 ? "empty" : Math.round(n * 100) <= 25 ? "low" : "fine");
+const picture = (box, ...kids) => s("svg", { viewBox: box, role: "img" }, ...kids);
+const words = (x, y, text, name) => s("text", { x, y, class: name }, text);
+
+function tile(name, svg, size = "dial") {
+  const note = h("figcaption", {});
+  const el = h("figure", { class: `tile ${size}` }, svg, h("strong", {}, name), note);
+  return { el, note, say: (text, more) => { svg.setAttribute("aria-label", `${name}: ${text}`); note.textContent = more ?? ""; } };
+}
+
+const ICONS = {
+  Health: "M12 21C5 15 2 12 2 8a5 5 0 0 1 10-2 5 5 0 0 1 10 2c0 4-3 7-10 13z",
+  Oxygen: "M8 5a5 5 0 1 0 .1 0zM17 11a3.5 3.5 0 1 0 .1 0zM9 17a2.5 2.5 0 1 0 .1 0z",
+  Food: "M6 2v7a3 3 0 0 0 2 2.8V22h2V11.800a3 3 0 0 0 2-2.800V2h-1.500v6h-1V2h-1v6h-1V2zM16 2c-2 2-2.5 6-2.5 11H16v9h2V2z",
+  Water: "M12 2c4 6 7 9 7 13a7 7 0 0 1-14 0c0-4 3-7 7-13z",
+  Hydrogen: "M4 3h9v18H4zM14.500 8l4 3v7a1.500 1.5 0 0 1-3 0v-4h-1zM6 5v5h5V5z",
+  Quantum: "M12 1l3 8 8 3-8 3-3 8-3-8-8-3 8-3z",
+  Boost: "M13 1L4 14h6l-1 9 10-14h-7z",
+};
+
+/* A ring that empties as its reading falls. */
+function ring(name) {
+  const arc = s("circle", { cx: 50, cy: 50, r: 42, pathLength: 100, class: "arc", transform: "rotate(-90 50 50)" }), text = words(50, 74, "", "reading");
+  const t = tile(name, picture("0 0 100 100", s("circle", { cx: 50, cy: 50, r: 42, class: "track" }), arc, s("path", { d: ICONS[name], class: "icon", transform: "translate(36.8 21) scale(1.1)", "fill-rule": "evenodd" }), text), "round");
+  return { el: t.el, set(value, more) {
+    t.el.hidden = value == null;
+    if (value == null) return;
+    arc.style.strokeDasharray = dashes(unit(value));
+    t.el.dataset.level = level(value);
+    text.textContent = percent(value);
+    t.say(percent(value), more);
+  } };
+}
+
+const HULL = "M100 42L108 66L112 92L146 124L146 136L114 130L111 146L122 156L122 162L100 157L78 162L78 156L89 146L86 130L54 136L54 124L88 92L92 66Z";
+const bow = (from, to, r = 84) => {
+  const at = (deg) => `${100 + r * Math.sin(deg * Math.PI / 180)} ${100 - r * Math.cos(deg * Math.PI / 180)}`;
+  return `M${at(from)}A${r} ${r} 0 ${to - from > 180 ? 1 : 0} 1 ${at(to)}`;
+};
+/* The game lists shield faces in this order. One face is a bubble, two are front and back. */
+const FACES = { 1: [["All round", -179.9, 179.9, 100, 34]], 2: [["Front", -84, 84, 100, 34], ["Back", 96, 264, 100, 183]],
+  4: [["Front", -39, 39, 100, 34], ["Back", 141, 219, 100, 183], ["Left", 231, 309, 36, 100], ["Right", 51, 129, 164, 100]] };
+
+/* A ship seen from above: its hull fills to its health, and each shield face is an arc that shrinks towards its middle. */
+function shields() {
+  const fill = s("rect", { x: 40, width: 120, y: 40, height: 124, class: "hull-fill" }), faces = s("g");
+  const t = tile("Hull and shields", picture("0 0 200 200", s("clipPath", { id: "hull" }, s("path", { d: HULL })), faces, s("path", { d: HULL, class: "hull-back" }),
+    s("g", { "clip-path": "url(#hull)" }, fill), s("path", { d: HULL, class: "hull" })), "wide");
+  let count = -1, arcs = [];
+  return { el: t.el, set(ship) {
+    const now = ship.faces?.length ? ship.faces : ship.shields == null ? [] : [ship.shields], known = FACES[now.length] || (now.length ? FACES[1] : []);
+    const values = FACES[now.length] || !now.length ? now : [ship.shields ?? 0];
+    if (known.length !== count) {
+      count = known.length;
+      arcs = known.map(([, from, to, x, y]) => ({ arc: s("path", { d: bow(from, to, 93), pathLength: 100, class: "arc" }), text: words(x, y, "", "face"), track: s("path", { d: bow(from, to, 93), class: "track" }) }));
+      faces.replaceChildren(...arcs.map((a) => s("g", {}, a.track, a.arc, a.text)));
+    }
+    arcs.forEach(({ arc, text }, i) => {
+      const v = unit(values[i]);
+      arc.style.strokeDasharray = dashes(v);
+      arc.style.strokeDashoffset = v * 50 - 50;
+      arc.parentNode.dataset.level = level(v);
+      text.textContent = percent(v);
+    });
+    const health = ship.health == null ? null : unit(ship.health);
+    fill.style.transform = `translateY(${(1 - (health ?? 0)) * 124}px)`;
+    t.el.dataset.level = health == null ? "fine" : level(health);
+    const hull = health == null ? "Hull unknown" : `Hull ${percent(health)}`;
+    t.say([hull, ...known.map(([name], i) => `${name} shield ${percent(unit(values[i]))}`)].join(", "), count ? hull : `${hull}, no shields`);
+  } };
+}
+
+/* G-force, 0 to 10, with a mark at the highest since the game's meter was last reset. */
+function force() {
+  const turn = (g) => -135 + 27 * Math.min(10, Math.max(0, g));
+  const needle = s("path", { d: "M97 100L100 34L103 100Z", class: "needle" }), peak = s("path", { d: "M100 24L94 10L106 10Z", class: "peak" }), text = words(100, 186, "", "reading");
+  const marks = Array.from({ length: 11 }, (_, g) => {
+    const a = turn(g) * Math.PI / 180;
+    return [s("line", { x1: 100, y1: 26, x2: 100, y2: g % 2 ? 32 : 38, class: "mark", transform: `rotate(${turn(g)} 100 100)` }), g % 2 ? null : words(100 + 48 * Math.sin(a), 107 - 48 * Math.cos(a), String(g), "scale")];
+  });
+  const t = tile("G-force", picture("0 0 200 200", s("path", { d: bow(-135, 135), class: "track thin" }), marks, peak, needle, s("circle", { cx: 100, cy: 100, r: 7, class: "needle" }), text));
+  return { el: t.el, set(ship, gravity) {
+    t.el.hidden = !ship.g;
+    if (!ship.g) return;
+    needle.style.transform = `rotate(${turn(ship.g.now)}deg)`;
+    peak.style.transform = `rotate(${turn(ship.g.peak)}deg)`;
+    text.textContent = `${ship.g.now.toFixed(1)} g`;
+    t.say(`${ship.g.now.toFixed(1)} g`, `Peak ${ship.g.peak.toFixed(1)} g${gravity == null ? "" : `, gravity ${gravity.toFixed(2)} g`}`);
+  } };
+}
+
+function compass() {
+  let turned = 0;
+  const rose = s("g", { class: "turns" }, Array.from({ length: 36 }, (_, i) => s("line", { x1: 100, y1: 20, x2: 100, y2: i % 9 ? 27 : 32, class: "mark", transform: `rotate(${i * 10} 100 100)` })),
+    ["N", "E", "S", "W"].map((c, i) => s("text", { x: 100, y: 56, class: `scale${i ? "" : " north"}`, transform: `rotate(${i * 90} 100 100)` }, c)));
+  const text = words(100, 111, "", "reading");
+  const t = tile("Heading", picture("0 0 200 200", s("circle", { cx: 100, cy: 100, r: 84, class: "track thin" }), rose, s("path", { d: "M100 22L92 4L108 4Z", class: "peak" }), text));
+  return { el: t.el, set(ship) {
+    t.el.hidden = ship.altitude == null; // it only means something near a planet
+    if (ship.altitude == null) return;
+    turned += ((-ship.heading - turned) % 360 + 540) % 360 - 180; // the short way round, past north
+    rose.style.transform = `rotate(${turned}deg)`;
+    text.textContent = `${String(Math.round(ship.heading) % 360).padStart(3, "0")}°`;
+    t.say(text.textContent);
+  } };
+}
+
+/* Height above the ground on a scale that stretches near it, where it matters. */
+function height() {
+  const TOP = 24, GROUND = 172, up = (m) => GROUND - (GROUND - TOP) * Math.min(1, Math.log10(Math.max(0, m) + 1) / 5);
+  const craft = s("g", { class: "slides" }, s("path", { d: "M86 0L112 -11L106 0L112 11Z", class: "needle" }));
+  const climb = s("path", { d: "M158 70L174 98L142 98Z", class: "climb" }), rate = words(158, 126, "", "scale");
+  const t = tile("Above ground", picture("0 0 200 200", s("path", { d: "M10 172L50 172L68 164L90 174L120 168L150 175L190 170L190 190L10 190Z", class: "ground" }), s("line", { x1: 78, x2: 78, y1: TOP, y2: GROUND, class: "mark" }),
+    [[10, "10 m"], [100, "100 m"], [1000, "1 km"], [10000, "10 km"], [100000, "100 km"]].map(([m, name]) => [s("line", { x1: 72, x2: 84, y1: up(m), y2: up(m), class: "mark" }), s("text", { x: 66, y: up(m) + 6, class: "scale end" }, name)]), craft, climb, rate));
+  const metres = (m) => (Math.abs(m) >= 10000 ? `${(m / 1000).toFixed(1)} km` : `${num(Math.round(m))} m`);
+  return { el: t.el, set(ship) {
+    t.el.hidden = ship.altitude == null;
+    if (ship.altitude == null) return;
+    craft.style.transform = `translateY(${up(ship.ground)}px)`;
+    const moving = Math.abs(ship.climb) >= 0.5;
+    climb.style.visibility = moving ? "visible" : "hidden";
+    climb.style.transform = ship.climb < 0 ? "rotate(180deg)" : "none";
+    rate.textContent = moving ? `${num(Math.round(Math.abs(ship.climb)))} m/s` : "Level";
+    t.say(`${metres(ship.ground)}, ${moving ? `${ship.climb < 0 ? "descending" : "climbing"} ${rate.textContent}` : "level"}`, `${metres(ship.ground)}. Sea level ${metres(ship.altitude)}`);
+  } };
+}
+
+/* How the ship is being flown. Each has its own picture and words, so it can be read at a glance. */
+const LINK = "M10 7H7a5 5 0 0 0 0 10h3v-2.5H7a2.5 2.5 0 0 1 0-5h3zM14 7h3a5 5 0 0 1 0 10h-3v-2.5h3a2.5 2.5 0 0 0 0-5h-3z";
+const FLYING = {
+  coupled: { on: ["Coupled", `${LINK}M8 10.8h8v2.4H8z`], off: ["Decoupled", `${LINK}M11 2h2v3.5h-2zM11 18.5h2V22h-2z`, true] },
+  cruise: { on: ["Cruise on", "M3 5l8 7-8 7zM12 5l8 7-8 7z", true], off: ["Cruise off", "M3 5l8 7-8 7zM5 9.4v5.2L8 12zM12 5l8 7-8 7zM14 9.4v5.2l3-2.6z"] },
+};
+function flying() {
+  const el = h("ul", { class: "flying", role: "status" });
+  let shown = "";
+  return { el, set(ship) {
+    const list = Object.entries(FLYING).filter(([key]) => ship[key] != null).map(([key, states]) => states[ship[key] ? "on" : "off"]), now = list.map(([name]) => name).join();
+    if (now === shown) return;
+    shown = now;
+    el.hidden = !list.length;
+    el.replaceChildren(...list.map(([name, path, lit]) => h("li", { class: lit && "lit" }, s("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, s("path", { d: path, "fill-rule": "evenodd" })), name)));
+  } };
+}
+
+/* Warning lamps. A fault is spelled out too, so it doesn't rest on colour. */
+const FAULTS = { ok: "OK", off: "Off", minor: "Minor", major: "Major" };
+function lamps() {
+  const el = h("ul", { class: "lamps", "aria-label": "Warning lamps" });
+  let shown = "";
+  return { el, set(list) {
+    const now = JSON.stringify(list);
+    el.hidden = !list.length;
+    if (now === shown) return;
+    shown = now;
+    el.replaceChildren(...list.map((l) => h("li", { "data-state": l.state, "data-flash": l.flash }, h("i", { "aria-hidden": "true" }), h("span", {}, l.name), h("b", { class: l.state === "ok" && "unseen" }, FAULTS[l.state]))));
+  } };
+}
+
+export function instruments() {
+  const body = Object.entries({ health: "Health", oxygen: "Oxygen", food: "Food", water: "Water" }).map(([key, name]) => [key, ring(name)]);
+  const hull = shields(), g = force(), rose = compass(), above = height(), hydrogen = ring("Hydrogen"), quantum = ring("Quantum"), boost = ring("Boost"), lights = lamps(), how = flying();
+  const name = h("h2", {}), about = h("p", { class: "soft" });
+  const head = h("div", { class: "craft" }, name, how.el, about), own = [hull, g, rose, above, hydrogen, quantum, boost].map((d) => d.el);
+  const el = h("section", { hidden: true }, head, h("div", { class: "tiles" }, own, body.map(([, r]) => r.el)), lights.el);
+  return { el, set(now) {
+    el.hidden = !now;
+    if (!now) return;
+    for (const [key, r] of body) r.set(now.body?.[key]);
+    const craft = now.ship;
+    head.hidden = !craft;
+    if (!craft) { for (const d of [...own, lights.el]) d.hidden = true; return; }
+    hull.el.hidden = false;
+    name.textContent = craft.name;
+    about.textContent = [craft.speed == null ? null : `${num(Math.round(craft.speed))} m/s`, craft.mode && `${craft.mode} mode`, craft.landed ? "Landed" : null, craft.gear && `Landing gear ${craft.gear}`, craft.doors && `Doors ${craft.doors}`].filter(Boolean).join(" · ");
+    about.hidden = !about.textContent;
+    how.set(craft); hull.set(craft); g.set(craft, now.gravity); rose.set(craft); above.set(craft); lights.set(craft.lamps);
+    hydrogen.set(craft.flies ? craft.hydrogen : null); // a ground vehicle's always reads 0
+    quantum.set(craft.quantum);
+    boost.set(craft.boost?.left, craft.boost?.critical ? "Recharging" : craft.boost?.engaged ? "In use" : null);
+  } };
+}

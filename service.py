@@ -29,7 +29,7 @@ HALO = json.loads((HERE / "halo.json").read_text())
 BANDS = {b["band"]: b for b in HALO["aaron_halo"]["bands"]}
 PAGE = 50
 FILES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"), "/maps.js": ("maps.js", "text/javascript"),
-         "/live.js": ("live.js", "text/javascript"), "/theme.js": ("theme.js", "text/javascript"), "/style.css": ("style.css", "text/css"), "/icon.svg": ("icon.svg", "image/svg+xml"),
+         "/live.js": ("live.js", "text/javascript"), "/instruments.js": ("instruments.js", "text/javascript"), "/money.js": ("money.js", "text/javascript"), "/theme.js": ("theme.js", "text/javascript"), "/style.css": ("style.css", "text/css"), "/icon.svg": ("icon.svg", "image/svg+xml"),
          **{f"/logo-{n}.png": (f"logo-{n}.png", "image/png") for n in ("default", "origin", "rsi", "anvil", "robotech", "genesis", "akira", "bebop", "silentrunning", "bladerunner", "battlebeyond")}}
 
 
@@ -343,7 +343,7 @@ def live_nearby(picked=None):
     now = said["now"]
     if not now or not now["playing"]:
         return {"playing": False}
-    data, out = trade.load(), {"playing": True, "here": None, "nearest": [], "trade": None, "contract": None, "ships": [], "services": {k: v[0] for k, v in guide.SERVICES.items()}}
+    data, out = trade.load(), {"playing": True, "here": None, "nearest": [], "trade": None, "contract": None, "ships": [], "money": live.GAME.money(), "services": {k: v[0] for k, v in guide.SERVICES.items()}}
     if data:
         here = nearby.locate(data, now["where"])
         out["here"] = here and {k: here[k] for k in ("system", "label", "place")}

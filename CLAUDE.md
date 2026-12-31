@@ -28,7 +28,8 @@ python3 -m unittest discover tests  # tests; they never touch the network
   `web/index.html`. Captain Hober, Origin, RSI, Anvil, both Robotech styles, Akira, Cowboy Bebop, Silent Running, Blade Runner and Battle Beyond the Stars use pictures
   supplied by the owner (`web/logo-*.png`). The Outland patch
   is redrawn from the screen, at the owner's request. Drake and light mode use our dragon. Draw originals for the rest unless the owner supplies a logo.
-- `web/app.js` pages, `web/maps.js` maps. API text goes into the page as text only, never as HTML.
+- `web/app.js` pages, `web/maps.js` maps, `web/live.js` the Live page and `web/instruments.js` its drawn dials (our own drawings only),
+  `web/money.js` its balance graph. API text goes into the page as text only, never as HTML.
 
 RSI's [fan rules](https://support.robertsspaceindustries.com/hc/en-us/articles/360006895793-Star-Citizen-Fankit-and-Fandom-FAQ) require the
 fan site notice and official link in the footer, and list donations among prohibited commercial uses.

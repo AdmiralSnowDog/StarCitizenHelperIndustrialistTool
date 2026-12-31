@@ -28,6 +28,7 @@ METHOD = "/sc.game.telemetry.v1.GameTelemetryService/TelemetryStream"
 ADDRESS = os.environ.get("SCHIT_GAME", "127.0.0.1:2942")
 FROZEN = 5         # seconds without a new frame before what we have counts as old
 AWAY = 3600        # seconds out of the game before the next visit counts as a new session
+CHANGES = 300      # how many balance changes are kept, in memory
 SETTLED = 600      # seconds of play before a figure per hour means anything
 CODE_LASTS = 300
 GUESSES = 5
@@ -36,17 +37,26 @@ SOON, VERY_SOON = 600, 180    # seconds left on the tracked contract
 
 # The parts of a frame SCHIT uses, by field number: (name, kind). A dict is a message; a list holds what repeats.
 NAME = {1: ("id", "text"), 2: ("name", "text")}
+SWITCH = {1: ("enabled", "bool"), 2: ("active", "bool")}
 GAUGE = {1: ("current", "float"), 2: ("max", "float")}
+LAMPS = ("Power", "Weapons", "Thrusters", "Shields", "Cooling", "Quantum drive", "Radar", "Proximity", "Hit", "Missile")
+LAMP = {1: ("ok", False), 2: ("off", False), 3: ("minor", True), 4: ("minor", False), 5: ("major", True), 6: ("major", False)}  # (state, flashing)
+GEAR = {1: "up", 2: "moving", 3: "down", 4: "moving"}
+DOORS = {1: "open", 2: "closed"}
+MODES = {1: "Navigation", 2: "SCM", 3: "Stealth"}
 FRAME = {
     1: ("header", {1: ("sequence", "int"), 2: ("clock", "int")}),
     3: ("vehicle", {2: ("state", {
         1: ("name", "text"), 2: ("class", "text"), 4: ("type", "int"), 11: ("health", "float"),
-        8: ("flight", {1: ("state", {1: ("landed", "bool")}), 3: ("instruments", {1: ("speed", "float"), 2: ("hydrogen", "float"), 3: ("quantum", "float")})}),
-        10: ("shields", {1: ("level", "float")}),
+        8: ("flight", {1: ("state", {1: ("landed", "bool"), 2: ("gear", "int")}), 2: ("settings", {1: ("coupled", SWITCH), 5: ("cruise", SWITCH)}), 3: ("instruments", {
+            1: ("speed", "float"), 2: ("hydrogen", "float"), 3: ("quantum", "float"), 4: ("g", GAUGE), 5: ("boost", {1: ("engaged", "bool"), 3: ("left", "float"), 4: ("critical", "bool")}),
+            6: ("altitude", "float"), 7: ("ground", "float"), 8: ("climb", "float"), 10: ("heading", "float")})}),
+        6: ("doors", {1: ("open", "int")}), 7: ("lamps", {n: (name, "int") for n, name in enumerate(LAMPS, 1)}),
+        10: ("shields", {1: ("level", "float"), 2: ("faces", "floats")}), 12: ("mode", {1: ("mode", "int")}),
         13: ("travel", {1: ("state", "int"), 4: ("to", NAME), 5: ("eta", "float")}),
     })}),
     6: ("actor", {
-        1: ("vitals", {1: ("health", GAUGE), 2: ("oxygen", GAUGE), 3: ("food", GAUGE), 4: ("water", GAUGE)}),
+        1: ("vitals", {1: ("health", GAUGE), 2: ("oxygen", GAUGE), 3: ("food", GAUGE), 4: ("water", GAUGE), 8: ("gravity", "float")}),
         2: ("state", {
             1: ("moving", "int"), 4: ("balance", "int"), 8: ("crime", "int"),
             6: ("location", {1: ("path", [NAME]), 2: ("law", NAME), 3: ("armistice", "bool")}),
@@ -100,6 +110,8 @@ def read(data, shape):
             out[name] = {**out.get(name, {}), **read(value, kind)}
         elif kind == "text":
             out[name] = value.decode("utf-8", "replace")
+        elif kind == "floats":  # usually packed into one field, but one at a time is allowed too
+            out.setdefault(name, []).extend(n if math.isfinite(n) else 0.0 for n, in struct.iter_unpack("<f", value))
         elif kind == "float":
             number = struct.unpack("<f", value)[0]
             out[name] = number if math.isfinite(number) else 0.0
@@ -139,7 +151,8 @@ def simplify(frame, contract):
     location = state.get("location", {})
     out.update(where=[p.get("name", "") for p in location.get("path", []) if p.get("name")], law=location.get("law", {}).get("name"),
                armistice=location.get("armistice", False), balance=state.get("balance", 0), crime=state.get("crime", 0), seated=state.get("moving") == SEATED)
-    out["body"] = {k: min(1, max(0, g.get("current", 0) / g["max"])) for k, g in vitals.items() if g.get("max")}
+    out["body"] = {k: min(1, max(0, g.get("current", 0) / g["max"])) for k, g in vitals.items() if k != "gravity" and g.get("max")}
+    out["gravity"] = vitals.get("gravity", 0) if vitals else None
     if "around" in actor:  # the air where the player stands. The game doesn't say whether the helmet is on.
         out["breathable"] = actor["around"].get("breathable", False)
     if ship is not None:
@@ -150,6 +163,16 @@ def simplify(frame, contract):
                        "hydrogen": dials.get("hydrogen", 0) if dials is not None else None, "quantum": dials.get("quantum") if dials is not None else None,
                        "speed": dials.get("speed", 0) if dials is not None else None,
                        "travel": {"to": travel.get("to", {}).get("name"), "eta": travel.get("eta")} if travel.get("state") == TRAVELING else None}
+        dials = dials or {}
+        near = "altitude" in dials  # only sent near a planet, and the height and heading mean nothing elsewhere
+        switches = flight.get("settings") if out["ship"]["flies"] else None
+        out["ship"].update(  # a switch that is off and can't be used right now is sent empty: still off
+            {k: None if switches is None else switches.get(k, {}).get("active", False) for k in ("coupled", "cruise")},
+            faces=ship.get("shields", {}).get("faces", []), gear=GEAR.get(flight.get("state", {}).get("gear")), doors=DOORS.get(ship.get("doors", {}).get("open")),
+            mode=MODES.get(ship.get("mode", {}).get("mode")), g={"now": dials["g"].get("current", 0), "peak": dials["g"].get("max", 0)} if "g" in dials else None,
+            boost={"left": dials["boost"].get("left", 0), "engaged": dials["boost"].get("engaged", False), "critical": dials["boost"].get("critical", False)} if "boost" in dials else None,
+            altitude=dials["altitude"] if near else None, ground=dials.get("ground", 0) if near else None, climb=dials.get("climb", 0) if near else None, heading=dials.get("heading", 0) if near else None,
+            lamps=[{"name": name, "state": LAMP[lit][0], "flash": LAMP[lit][1]} for name in LAMPS if (lit := ship.get("lamps", {}).get(name)) in LAMP])
     if contract and "contract" in state:
         out["contract"] = {"id": contract.get("id", ""), "title": contract.get("title", ""), "giver": contract.get("giver", ""), "objective": contract.get("objective", {}).get("text", ""),
                            "done": contract.get("done", 0), "total": contract.get("total", 0), "ends": contract.get("ends")}
@@ -172,19 +195,34 @@ class Game:
         self.session = None
 
     def count(self, now, at):
-        """How far the balance has moved this session, and how long was spent playing. Only ever in memory."""
+        """Every move of the balance this session, and how long was spent playing. Only ever in memory."""
         if not now["playing"] or not now["balance"]:  # it reads 0 until the server has sent it
             return
         s = self.session
         if s is None or at - s["seen"] > AWAY:
-            s = self.session = {"start": now["balance"], "seen": at, "played": 0}
+            s = self.session = {"start": now["balance"], "balance": now["balance"], "began": round(time.time() * 1000), "played": 0, "earned": 0, "spent": 0, "changes": [], "trimmed": False}
         elif at - s["seen"] < FROZEN:  # time in the menus or disconnected isn't playing
             s["played"] += at - s["seen"]
-        s.update(seen=at, gained=now["balance"] - s["start"])
+        amount = now["balance"] - s["balance"]
+        if amount:
+            s["earned" if amount > 0 else "spent"] += abs(amount)
+            s["changes"].append({"at": round(time.time() * 1000), "amount": amount, "balance": now["balance"], "where": now["where"][-1] if now["where"] else None})
+            if len(s["changes"]) > CHANGES:
+                s["changes"].pop(0)
+                s["trimmed"] = True
+        s.update(seen=at, balance=now["balance"])
 
     def earned(self):
         s = self.session
-        return s and {"gained": s["gained"], "played": round(s["played"]), "hour": round(s["gained"] * 60 / (s["played"] // 60)) if s["played"] >= SETTLED else None}
+        gained = s and s["balance"] - s["start"]
+        # One purchase would read as a huge loss an hour, so there's only a rate while ahead.
+        return s and {"gained": gained, "earned": s["earned"], "spent": s["spent"], "began": s["began"], "played": round(s["played"]),
+                      "hour": round(gained * 60 / (s["played"] // 60)) if s["played"] >= SETTLED and gained > 0 else None}
+
+    def money(self):
+        with self.lock:
+            s = self.session
+            return s and {**{k: s[k] for k in ("began", "start", "earned", "spent", "trimmed")}, "changes": list(s["changes"])}
 
     def hear(self, data):
         frame = read(data, FRAME)
