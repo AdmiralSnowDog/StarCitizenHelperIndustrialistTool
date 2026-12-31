@@ -17,6 +17,8 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import advise
+
 API = os.environ.get("SCHIT_API", "https://api.star-citizen.wiki/api")
 DATA = Path(os.environ.get("SCHIT_DATA", Path(__file__).parent / "data"))
 DB = DATA / "schit.db"
@@ -242,6 +244,9 @@ def build(version):
     if have.get("version") == version and have.get("schema") == str(SCHEMA):  # same patch: keep the slow stage's work
         old = connect()
         insert(db, "detail", [tuple(r) for r in old.execute("SELECT * FROM detail")])
+        if old.execute("SELECT 1 FROM sqlite_master WHERE name = 'facts'").fetchone():
+            db.execute("CREATE TABLE facts (mission TEXT PRIMARY KEY, data TEXT)")
+            insert(db, "facts", [tuple(r) for r in old.execute("SELECT * FROM facts")])
         old.close()
         for r in db.execute("SELECT * FROM detail").fetchall():
             set_chances(db, r["blueprint"], json.loads(r["unlocks"]))
@@ -282,6 +287,24 @@ def add_details(version):
     db.close()
 
 
+def add_facts(version):
+    """Stage 3: one request per mission, for what advise.py goes by. Safe to stop, like the one before."""
+    db = connect()
+    db.execute("CREATE TABLE IF NOT EXISTS facts (mission TEXT PRIMARY KEY, data TEXT)")
+    todo = [r[0] for r in db.execute("SELECT id FROM mission WHERE id NOT IN (SELECT mission FROM facts)")]
+    if todo:
+        STATE.update(stage="Mission enemies and cargo", done=0, total=len(todo))
+        sizes = {key: v.get("size_class") for v in pages("vehicles") for key in (v.get("class_name"), v.get("game_name"))}
+        with ThreadPoolExecutor(WORKERS) as pool:
+            for start in range(0, len(todo), 30):
+                batch = todo[start:start + 30]
+                got = pool.map(lambda i: fetch(f"missions/{i}", version=version)["data"], batch)
+                db.executemany("INSERT OR REPLACE INTO facts VALUES (?,?)", [(uid, json.dumps(advise.facts(m, sizes))) for uid, m in zip(batch, got)])
+                db.commit()
+                STATE["done"] = start + len(batch)
+    db.close()
+
+
 def read_meta():
     if not DB.exists():
         return {}
@@ -307,6 +330,7 @@ def run(force=False):
         if force or stale or have.get("version") != version or have.get("schema") != str(SCHEMA):
             build(version)
         add_details(version)
+        add_facts(version)
         STATE["checked"] = int(time.time())
     except Exception as e:  # keep serving the data we have, and say what went wrong
         STATE["error"] = f"{type(e).__name__}: {e}"

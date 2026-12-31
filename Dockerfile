@@ -5,7 +5,7 @@ FROM python:3.14-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 SCHIT_DATA=/data SCHIT_GAME=host.docker.internal:2942
 WORKDIR /app
 RUN pip install --no-cache-dir --root-user-action=ignore --disable-pip-version-check grpcio==1.86.1
-COPY service.py sync.py routes.py trade.py refine.py guide.py live.py nearby.py halo.json refining.json ./
+COPY service.py sync.py routes.py trade.py refine.py guide.py advise.py live.py nearby.py halo.json refining.json ./
 COPY web ./web
 
 RUN useradd -r schit && mkdir /data && chown schit /data

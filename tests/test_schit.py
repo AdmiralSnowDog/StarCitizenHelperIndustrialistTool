@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
+import advise
 import guide
 import live
 import nearby
@@ -69,6 +70,10 @@ def fake_fetch(path, **params):
         return {"data": {**BLUEPRINT, "uuid": uid, "requirement_groups": [], "unlocking_missions": unlocks}}
     if path == "missions":
         return page([mission("m1", "Need Salvagers"), mission("m2", "<= UNINITIALIZED =>"), mission("m3", "Old Job", released=False)])
+    if path.startswith("missions/"):
+        return {"data": {"mission_type": "Salvage"}}
+    if path == "vehicles":
+        return page([{"class_name": "BIG", "game_name": "Big", "size_class": 6}])
     if path == "commodities":
         return page([BERYL])
     if path == "commodities/ore1":
@@ -167,6 +172,31 @@ class Trade(unittest.TestCase):
         self.assertEqual([r["from"]["name"] for r in self.best(*goods, start={"b"})], ["B"])
         self.assertEqual({r["to"]["system"] for r in self.best(*goods, system="Stanton")}, {"Stanton"})
 
+    def test_areas(self):
+        data = market(price(1, "a", buy=10, stock=50, seen=2e9), price(1, "b", sell=15, seen=2e9), price(1, "c", sell=99, seen=2e9), price(1, "d", sell=12, seen=2e9))
+        for uid, name, near in (("a", "Babbage", "MicroTech"), ("b", "MIC-L1", "microTech Lagrange Point 1"), ("c", "Megumi", "Pyro VI Lagrange Point 5"), ("d", "Pyro Gateway", "Pyro Gateway (Stanton system)")):
+            data["terminals"][uid].update(name=name, near=near)
+        micro = "planet:Stanton:microtech"
+        self.assertEqual((trade.within(data, micro), trade.within(data, "system:Stanton"), trade.within(data, "c"), trade.within(data, "planet:Pyro:microtech")), ({"a", "b"}, {"a", "b", "d"}, {"c"}, set()))
+        got = trade.choices(data, set("abcd"))
+        self.assertEqual((got["systems"], [(p["id"], p["name"]) for p in got["planets"]], len(got["places"])), (["Pyro", "Stanton"], [("planet:Pyro:terminus", "Terminus"), (micro, "microTech")], 4))
+        with mock.patch.object(trade, "_data", data):
+            to = lambda **q: [r["to"]["name"] for r in service.answer("/api/trade", q)["items"]]
+            self.assertEqual((to(to=micro), to(**{"from": micro, "to": "system:Pyro"}), to(to="d"), to(**{"from": "system:Pyro"})), (["MIC-L1"], ["Megumi"], ["Pyro Gateway"], []))
+            self.assertEqual([c["id"] for c in service.answer("/api/trade", {})["starts"]["places"]], ["a"], "only places that sell cargo")
+
+    def test_kinds_and_law(self):
+        spot = lambda kind, *areas: {"kind": kind, "areas": areas}
+        self.assertEqual([trade.kind_of(s) for s in (spot("City", "planet"), spot("Station", "major", "lagrange"), spot("Station", "other"), spot("Outpost", "planet"), None)], ["city", "lagrange", "orbit", "surface", None])
+        data = market(price(1, "a", buy=10, stock=50, seen=2e9), price(1, "b", sell=15, seen=2e9), price(1, "c", sell=99, seen=2e9))
+        for uid, kind, lawful in (("a", "city", True), ("b", "lagrange", True), ("c", "city", False)):
+            data["terminals"][uid].update(kind=kind, lawful=lawful)
+        with mock.patch.object(trade, "_data", data):
+            to = lambda **q: [r["to"]["name"] for r in service.answer("/api/trade", q)["items"]]
+            self.assertEqual((to(sort="run"), to(law="yes"), to(law="no"), to(city="1", sort="run"), to(city="1", lagrange="1", law="yes"), to(surface="1")), (["C"], ["B"], [], ["C"], ["B"], []))
+            with self.assertRaises(service.Problem):
+                to(law="maybe")
+
     def test_unknown_distance_has_no_hourly_figure(self):
         goods = price(1, "a", buy=10, stock=50), price(1, "b", sell=15), price(1, "c", sell=99)
         self.assertEqual([(r["to"]["name"], r["hour"] is None) for r in self.best(*goods)], [("B", False)])
@@ -178,7 +208,7 @@ class Trade(unittest.TestCase):
             self.assertEqual((ask()["scu"], ask()["speed_known"], ask()["total"]), (100, False, 1))
             self.assertEqual((ask(ship="8")["scu"], ask(ship="8", scu="40")["scu"], ask(ship="7")["speed_known"]), (5, 40, True))
             self.assertEqual(ask(budget="1,00 0")["items"][0]["cost"], 100 * 10)
-            for bad in ({"ship": "99"}, {"scu": "x"}, {"scu": "0"}, {"minutes": "0"}, {"budget": "-5"}, {"from": "nowhere"}):
+            for bad in ({"ship": "99"}, {"scu": "x"}, {"scu": "0"}, {"minutes": "0"}, {"budget": "-5"}, {"from": "nowhere"}, {"to": "system:Nowhere"}, {"to": "planet:"}):
                 with self.assertRaises(service.Problem, msg=bad):
                     ask(**bad)
 
@@ -217,6 +247,36 @@ class Trade(unittest.TestCase):
             self.assertIn("down", trade.STATE["error"])
             self.assertEqual(trade.load(), got, "a failed update keeps the prices")
         trade.STATE["error"] = None
+
+
+class Advise(unittest.TestCase):
+    def ask(self, text="", craft=(), **mission):
+        return advise.advise(advise.facts(mission, {"BIG": 6, "SMALL": 2}), text, craft)
+
+    def fleet(self, count, ship="SMALL", group="Targets", **spawn):
+        return {"summary": {"by_group": [{"group_name": group, "min": 1, "max": count}]}, "spawns": [{"group_name": group, "spawn_kind": "Ship", "ships": [{"class_name": ship}], **spawn}]}
+
+    def test_the_briefing(self):
+        for text, level in (("Bring a wingman.", 2), ("It may be prudent to bring some backup along.", 1), ("Bringing a group of trustworthy allies is advised.", 2), ("Do not go this alone.", 2),
+                            ("They sometimes roll with friends.", 0), ("The bastards have just ambushed some friends over there.", 0), ("Our research team needs it.", 0)):
+            self.assertEqual(self.ask(text, mission_type="Courier")["level"], level, text)
+
+    def test_enemies(self):
+        ask = lambda *a, **k: self.ask(has_combat=True, mission_type="Mercenary", combat=self.fleet(*a, **k))
+        self.assertEqual([(a["level"], a["ship"]) for a in (ask(2), ask(4), ask(12), ask(3, "BIG"))], [(0, "Light or medium fighter"), (1, "Medium or heavy fighter"), (2, "Heavy fighter or gunship"), (2, "Heavy fighter or gunship")])
+        self.assertEqual((ask(1, group="ShipToDefend")["solo"], ask(3, role="neutral")["solo"]), ("Not clear", "Not clear"), "ships that aren't enemies don't count")
+        foot = {"summary": {"by_group": [{"group_name": "CQC, Soldier x 4", "min": 1, "max": 2}]}, "spawns": [{"group_name": "CQC, Soldier x 4", "spawn_kind": "Npc", "ships": []}]}
+        got = self.ask(combat=foot, has_combat=True, mission_type="Mercenary")
+        self.assertEqual((got["level"], got["why"], got["ship"]), (1, ["About 8 enemies on foot."], "Any ship: the fight is on foot"))
+        self.assertEqual(self.ask(mission_type="Bounty Hunter", mission_tokens={"Danger": ["Extreme-Risk Target"]})["level"], 2)
+
+    def test_jobs(self):
+        craft = [{"name": n, "role": r, "scu": s, "scm": 200, "crew": "1", "buy": {"price": p}} for n, r, s, p in (("Van", "Light Freight", 10, 5), ("Truck", "Medium Freight", 90, 50), ("Digger", "Light Mining", 0, 9))]
+        haul = {"mission_type": "Hauling", "hauling_orders": [{"kind": "Resource", "max_scu": 40}, {"kind": "Resource", "min_scu": 8}], "mission_tokens": {"MissionMaxSCUSize": ["16 SCU"]}}
+        got = self.ask(craft=craft, **haul)
+        self.assertEqual((got["solo"], got["scu"], got["box"], [e["name"] for e in got["examples"]]), ("Solo", 48, 16, ["Truck"]))
+        self.assertEqual([e["name"] for e in self.ask(craft=craft, title="Small Purchase Order: Ship Mined Materials")["examples"]], ["Digger"])
+        self.assertEqual((self.ask(mission_type="Mercenary")["solo"], self.ask(mission_type="Mercenary")["ship"]), ("Not clear", "Not clear"))
 
 
 class Refine(unittest.TestCase):
@@ -741,6 +801,8 @@ class Service(unittest.TestCase):
         b = self.ok("/api/blueprint/bp1")
         self.assertEqual([(m["title"], m["chance_max"]) for m in b["missions"] if m["released"]], [("Need Salvagers", 0.25), ("Untitled salvage contract", None)])
         self.assertEqual([m["title"] for m in b["missions"] if not m["released"]], ["Old Job"])
+        self.assertEqual({(m["advice"]["solo"], m["advice"]["ship"], m["varies"]) for m in b["missions"]}, {("Solo", "Salvage ship", False)})
+        self.assertEqual(self.ok("/api/mission/m1")["advice"]["why"], ["The game files list no enemies for it."])
         self.assertEqual(b["ingredients"][0]["places"][0]["place"], "Aaron Halo")
 
     def test_ore_places(self):

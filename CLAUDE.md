@@ -18,6 +18,8 @@ python3 -m unittest discover tests  # tests; they never touch the network
 - `refine.py`: the refinery calculator, using UEX bonuses and prices held by `trade.py`. `refining.json` has the hand-kept yields, fees and times with
   their sources. UEX only rates methods 1 to 3, and other sites' refining times are made-up tiers. Unmeasured fees and times are shown as unknown.
 - `guide.py`: the location guide, downloaded by `trade.py`. Terminals beat UEX's ticked boxes for refineries and trade; some boxes are wrong.
+- `advise.py`: the solo and ship advice for missions, SCHIT's own estimate from the facts `sync.py` keeps for each. Every verdict carries its reasons,
+  and no evidence means "Not clear". Check rule changes against every mission's briefing: many mention friends or teams that aren't advice.
 - `live.py`: reads the game's official Telemetry API (gRPC, hand-decoded; field numbers from CIG's `.proto` files) and holds settings and paired tablets.
   `nearby.py` matches what it says to our places, ships and missions. CIG's
   [terms](https://github.com/cig-oss/starcitizen-sdk/blob/HEAD/LICENSE) apply: read only here, keep telemetry on the player's own devices, never store,

@@ -73,12 +73,12 @@ async function home(args) {
           h("p", { class: "tagline" }, "Find what to build, and where to dig for it."))),
       h("p", { class: "soft" }, "Search for an item, an ore, a moon or a contract. Every blueprint links to its ingredients, the places that hold them, and the missions that award it."),
       h("div", { class: "results" },
+        card("Live", "Your own game, as you play", [["#/live", "Where you are, and what's near"]]),
+        card("Locations", "What each place has", [["#/locations?service=refinery", "Refineries"], ["#/locations?service=ground_buy", "Ground vehicles for sale"], ["#/locations?service=trade", "Trade terminals"]]),
+        card("Trade", "Routes and earnings", [["#/trade", "Best profit per hour"], ["#/trade?sort=run", "Best profit per run"], ["#/trade?legal=1", "Legal goods only"]]),
         card("Blueprints", c.blueprint && `${num(c.blueprint)} recipes`, [["#/blueprints?source=mission", "Awarded by missions"], ["#/blueprints?source=default", "Unlocked from the start"], ["#/blueprints?type=Weapon+Mining", "Mining lasers"]]),
         card("Ores", c.ore && `${num(c.ore)} minable materials`, [["#/ores", "All ores and scan signatures"], ["#/place/Aaron%20Halo", "What the Aaron Halo holds"]]),
-        card("Trade", "Routes and earnings", [["#/trade", "Best profit per hour"], ["#/trade?sort=run", "Best profit per run"], ["#/trade?legal=1", "Legal goods only"]]),
         card("Refinery", "Yield, time and profit by station", [["#/refine", "Quantainium"], ["#/refine?ore=Gold", "Gold"], ["#/refine?ore=Taranite", "Taranite"]]),
-        card("Locations", "What each place has", [["#/locations?service=refinery", "Refineries"], ["#/locations?service=ground_buy", "Ground vehicles for sale"], ["#/locations?service=trade", "Trade terminals"]]),
-        card("Live", "Your own game, as you play", [["#/live", "Where you are, and what's near"]]),
         card("Halo maps", "Density bands and quantum exits", [["#/maps/aaron-halo", "Aaron Halo, Stanton"], ["#/maps/glaciem-ring", "Glaciem Ring, Nyx"], ["#/maps/keeger-belt", "Keeger Belt, Nyx"]])));
   }
   const { groups } = await api("search", { q });
@@ -106,7 +106,9 @@ function filters(route, args, fields, resets = {}) {
     if (options === "check") return h("label", { class: "check" }, h("input", { type: "checkbox", id: `f-${key}`, checked: args[key] === "1", onchange: (e) => go({ [key]: e.target.checked ? "1" : "" }) }), label);
     if (!options) return h("label", {}, label, h("input", { type: "search", id: `f-${key}`, value: args[key] || "", oninput: (e) => { clearTimeout(wait); wait = setTimeout(() => go({ [key]: e.target.value }), 250); } }));
     return h("label", {}, label, h("select", { id: `f-${key}`, onchange: (e) => go({ [key]: e.target.value }) },
-      options.map(([value, text]) => h("option", { value, selected: (args[key] || "") === value }, text))));
+      options.map(function option([value, text]) { // a list in place of the text is a group of options under that name
+        return Array.isArray(text) ? h("optgroup", { label: value }, text.map(option)) : h("option", { value, selected: (args[key] || "") === value }, text);
+      })));
   }));
 }
 
@@ -138,6 +140,8 @@ async function blueprints(args) {
 
 const chance = (m) => (m.chance_max == null ? "Unknown" : m.chance_min === m.chance_max ? pct(m.chance_max * 100) : `${pct(m.chance_min * 100)} to ${pct(m.chance_max * 100)}`);
 const ranks = (m) => (m.ranks ? m.ranks.split(",").join(", ") : "Any");
+/* How hard a mission is alone, by SCHIT's own estimate. */
+const alone = (m) => (!m.advice ? "Not downloaded yet" : h("span", { class: ["good", null, "warn"][m.advice.level] || "soft" }, m.advice.solo, m.varies && h("span", { class: "soft small under" }, "Some versions are easier")));
 const legal = (m) => (m.legal ? "Legal" : h("span", { class: "warn" }, "Illegal"));
 
 async function blueprint(id) {
@@ -145,13 +149,13 @@ async function blueprint(id) {
   const live = b.missions.filter((m) => m.released), gone = b.missions.filter((m) => !m.released);
   const columns = [
     ["Mission", (m) => link("mission", m.id, m.title)], ["For", (m) => m.faction || "Unknown"], ["System", (m) => m.systems || "Not stated"],
-    ["Starting rank", ranks], ["Law", legal], ["Drop chance", chance, 1]];
+    ["Starting rank", ranks], ["Alone?", alone], ["Ship to bring", (m) => m.advice?.ship || ""], ["Law", legal], ["Drop chance", chance, 1]];
   return h("div", {}, h("h1", {}, b.name),
     h("dl", { class: "facts" }, fact("Makes", b.type_label), fact("Grade", b.grade), fact("Craft time", time(b.seconds)),
       fact("Dismantles into", b.dismantle.map(([n, s]) => `${n} ${amount({ scu: s })}`).join(", ")), fact("Source data", outside(b.url, "Star Citizen Wiki"))),
     h("h2", {}, "How to get the blueprint"),
     b.is_default ? h("p", { class: "good" }, "Unlocked from the start.") : null,
-    live.length ? [table(columns, live), h("p", { class: "small soft" }, "Missions with the same title are one row. When the chance is a range, it depends on which version of the mission you get.")] :
+    live.length ? [table(columns, live), h("p", { class: "small soft" }, "Missions with the same title are one row. When the chance is a range, it depends on which version of the mission you get. “Alone?” and “Ship to bring” are SCHIT's estimates; open a mission for the reasons.")] :
       !b.is_default && h("p", {}, "The game data lists no mission for this one yet. It may come from loot, a shop, an event or a later patch."),
     gone.length > 0 && h("details", {}, h("summary", {}, `${plural(gone.length, "mission")} in the game files but not in the game now`), table(columns, gone)),
     h("h2", {}, "What it takes, and where to mine it"),
@@ -189,6 +193,13 @@ async function mission(id) {
       fact("Rank needed", m.min_rank && (m.max_rank && m.max_rank !== m.min_rank ? `${m.min_rank} to ${m.max_rank}` : m.min_rank)),
       fact("Reputation", m.reputation && `+${num(m.reputation)}`), fact("Time limit", m.minutes && `${Math.round(m.minutes)} min`),
       fact("Repeatable", m.once ? "Once only" : "Yes"), fact("Shareable", m.shareable ? "Yes" : "No"), fact("Source data", outside(m.url, "Star Citizen Wiki"))),
+    m.advice && [h("h2", {}, "Can you do it alone?"),
+      h("p", {}, h("strong", { class: ["good", null, "warn"][m.advice.level] }, m.advice.solo), m.advice.level == null && ". The game files don't say what you'd face."),
+      m.advice.why.length > 0 && h("ul", {}, m.advice.why.map((w) => h("li", {}, w))),
+      h("h2", {}, "Ship to bring"),
+      h("p", {}, h("strong", {}, m.advice.ship), m.advice.scu > 0 && ` with room for up to ${num(m.advice.scu)} SCU`, m.advice.box > 0 && `, in boxes of up to ${m.advice.box} SCU`),
+      m.advice.examples.length > 0 && table([["Cheapest that fit", (s) => s.name], ["Crew", (s) => s.crew || "Unknown", 1], ["Cargo, SCU", (s) => num(s.scu || 0), 1], ["Price, aUEC", (s) => num(s.price), 1]], m.advice.examples),
+      h("p", { class: "small soft" }, "SCHIT works this out from the briefing, the danger rating, the enemies in the game files and the cargo. The game doesn't state it, so treat it as a starting point.", m.advice.box > 0 && " It doesn't check that the biggest boxes fit in the hold.")],
     h("h2", {}, "Blueprints it can award"),
     table([["Blueprint", (b) => link("blueprint", b.id, b.name)], ["Makes", (b) => b.type_label || "Unknown"], ["Drop chance", (b) => pct(b.chance == null ? null : b.chance * 100), 1]], m.blueprints),
     m.variants.length > 1 && [h("h2", {}, "Other versions of this mission"),
@@ -248,15 +259,20 @@ function ago(seconds) {
   return hours < 1 ? "Under an hour" : hours < 48 ? plural(Math.round(hours), "hour") : plural(Math.round(hours / 24), "day");
 }
 
-async function trade(args) {
+async function trade({ system, ...args }) {
+  if (system) args = { from: `system:${system}`, to: `system:${system}`, ...args }; // links saved from before "Sell at" replaced "Stay in"
   const t = await api("trade", args);
+  const ends = (c) => [["", "Anywhere"], ["Solar systems", c.systems.map((s) => [`system:${s}`, `All of ${s}`])], ["Planets, with their moons and stations", c.planets.map((p) => [p.id, `${p.system}: around ${p.name}`])],
+    ...c.systems.map((s) => [`Places in ${s}`, c.places.filter((p) => p.system === s).map((p) => [p.id, p.name])])];
   const stop = (s) => h("span", {}, spot(s), h("span", { class: "soft small under" }, `${num(s.price)} each, ${s.near === s.name ? s.system : `${s.near}, ${s.system}`}`));
   const why = { ship: "Ship is full", stock: "All they stock", demand: "All they'll take", budget: "All you can afford" };
   return h("div", {}, h("h1", {}, "Trade routes and earnings"),
     filters("trade", args, [
       ["ship", "Ship", [["", "Any ship"], ...t.ships.map((s) => [String(s.id), `${s.name} (${num(s.scu)} SCU)`])]], ["scu", "Cargo space, SCU"], ["budget", "Budget, aUEC"],
-      ["from", "Start at", [["", "Anywhere"], ...t.terminals.map((s) => [s.id, `${s.system}: ${s.name}`])]], ["system", "Stay in", any(["Stanton", "Pyro", "Nyx"])],
-      ["minutes", "Minutes landing and loading"], ["sort", "Best by", [["", "Profit per hour"], ["run", "Profit per run"]]], ["legal", "Legal goods only", "check"]]),
+      ["from", "Buy at", ends(t.starts)], ["to", "Sell at", ends(t.ends)],
+      ["minutes", "Minutes landing and loading"], ["sort", "Best by", [["", "Profit per hour"], ["run", "Profit per run"]]], ["law", "Law", [["", "Anywhere"], ["yes", "Lawful: UEE places"], ["no", "Lawless: no UEE law"]]], ["legal", "Legal goods only", "check"]]),
+    h("p", { class: "small soft kinds" }, "Only trade at (tick none for everywhere):"),
+    filters("trade", args, [["city", "Cities", "check"], ["lagrange", "Lagrange stations", "check"], ["orbit", "Other stations", "check"], ["surface", "Planet and moon surfaces", "check"]]),
     h("p", { class: "soft" }, `For ${num(t.scu)} SCU, with ${num(t.minutes)} minutes of landing and loading per trip`,
       t.speed_known ? ". " : " and a typical quantum drive. ", t.total > t.items.length ? `The best ${t.items.length} of ${plural(t.total, "route")}.` : `${plural(t.total, "route")}.`),
     t.error && h("p", { class: "warn" }, `The last price update failed, so these are from ${new Date(t.priced * 1000).toLocaleString()}.`),
@@ -266,11 +282,12 @@ async function trade(args) {
       ["Profit per run", (r) => h("strong", {}, num(r.profit)), 1], ["Profit per hour", (r) => (r.hour == null ? "Unknown" : num(r.hour)), 1],
       ["Distance", (r) => (r.distance == null ? "Unknown" : r.distance ? `${num(r.distance)} Gm` : "Same area"), 1],
       ["Buyer's demand", (r) => (r.demand_known ? "Reported" : "Not reported")], ["Price seen", (r) => `${ago(r.seen)} ago`],
-    ], t.items) : h("p", {}, "No profitable route fits. Try a bigger budget, or fewer limits."),
+    ], t.items) : h("p", {}, "No profitable route fits. Try a bigger budget, a wider area, or fewer limits."),
     h("details", {}, h("summary", {}, "How this is worked out"),
       h("p", {}, "Prices and stock are reported by players, so check the terminal before you spend everything. Prices nobody has confirmed for 30 days are left out."),
       h("p", {}, "Profit per hour counts flying back empty for another load, and assumes the seller has restocked by then. Quantum time uses the ship's standard drive. It leaves out fuel, jump tunnels, refuelling and trouble."),
-      h("p", {}, "It doesn't check whether your ship can land there or which container sizes it takes.")));
+      h("p", {}, "It doesn't check whether your ship can land there or which container sizes it takes."),
+      h("p", {}, "Lawful means UEX lists the place under the United Empire of Earth. That includes the gateways in Pyro, and leaves out outlaw places in Stanton such as Grim HEX.")));
 }
 
 const spot = (s) => (s.spot ? link("location", s.spot, s.name) : s.name);

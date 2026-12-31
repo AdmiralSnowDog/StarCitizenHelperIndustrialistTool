@@ -16,7 +16,7 @@ import guide
 import sync
 
 API = os.environ.get("SCHIT_TRADE_API", "https://api.uexcorp.uk/2.0")
-SCHEMA = 6                     # raise when the shape of the file changes
+SCHEMA = 7                     # raise when the shape of the file changes
 PRICES_EVERY = 3600
 PLACES_EVERY = 7 * 24 * 3600   # terminals, distances, ships, refinery bonuses and the location guide
 TOO_OLD = 30 * 24 * 3600       # a price nobody has confirmed for this long isn't worth flying for
@@ -103,13 +103,17 @@ def refining(terminals, commodities):
 def places():
     listed, commodities, vehicles = fetch("terminals"), fetch("commodities"), fetch("vehicles")
     terminals = {str(t["id"]): {"name": t["displayname"] or t["name"], "system": t["star_system_name"], "orbit": t["id_orbit"],
-                                "near": t["orbit_name"], "spot": guide.spot(t), "system_id": t["id_star_system"]}
+                                "near": t["orbit_name"], "spot": guide.spot(t), "system_id": t["id_star_system"],
+                                "lawful": t.get("faction_name") == "United Empire of Earth"}
                  for t in listed if t["type"] == "commodity" and t["is_available_live"]}
     gaps = {}
     for system in sorted({t["system_id"] for t in terminals.values()}):
         for d in fetch(f"orbits_distances/id_star_system/{system}"):
             gaps[f"{d['id_orbit_origin']}-{d['id_orbit_destination']}"] = float(d["distance"])
     wiki, spots = list(sync.pages("vehicles")), guide.download(fetch, listed, vehicles)
+    known = {p["id"]: p for p in spots}
+    for t in terminals.values():
+        t["kind"] = kind_of(known.get(t["spot"]))
     return {"terminals": terminals, "gaps": gaps, "ships": ships(vehicles, wiki), "craft": craft(vehicles, wiki, spots),
             "illegal": [c["id"] for c in commodities if c["is_illegal"]], **refining(listed, commodities), "guide": spots, "placed": int(time.time())}
 
@@ -171,15 +175,57 @@ def gap(data, a, b):
     return 0 if a == b else data["gaps"].get(f"{a}-{b}", data["gaps"].get(f"{b}-{a}"))
 
 
-def best(data, scu, speed, spool, budget=None, start=None, system=None, legal=False, minutes=30, sort="hour", now=None):
-    """The best buyer for each cargo at each terminal. `start` is a set of terminals.
+KINDS = ("city", "lagrange", "orbit", "surface")
+
+
+def kind_of(spot):
+    """City, station at a Lagrange point, any other station, or somewhere on the ground outside a city."""
+    if not spot:
+        return None
+    return "city" if spot["kind"] == "City" else "lagrange" if "lagrange" in spot["areas"] else "orbit" if spot["kind"] == "Station" else "surface"
+
+
+def planet(t):
+    """The planet a terminal belongs with: on it, on its moons, in its orbit or at its Lagrange points. None for gateways and lone stations."""
+    around = re.sub(r" Lagrange Point \d+$", "", t["near"] or "")
+    if not around or "Gateway" in around or around == t["name"]:
+        return None
+    return "Terminus" if around == "Pyro VI" else around  # UEX uses both names
+
+
+def choices(data, inside):
+    """What can be picked as one end of a route, from these terminals: solar systems, planets, and the places themselves."""
+    listed = [(i, t) for i, t in data["terminals"].items() if i in inside]
+    planets = {}
+    for _, t in listed:
+        name = planet(t)
+        if name:  # UEX writes both MicroTech and microTech
+            uid = f"planet:{t['system']}:{name.lower()}"
+            planets[uid] = {"id": uid, "system": t["system"], "name": max(name, planets.get(uid, {}).get("name", ""))}
+    order = lambda found: sorted(found, key=lambda c: (c["system"], c["name"]))
+    return {"systems": sorted({t["system"] for _, t in listed}), "planets": order(planets.values()),
+            "places": order({"id": i, "name": t["name"], "system": t["system"]} for i, t in listed)}
+
+
+def within(data, picked):
+    """The terminals a choice stands for, or an empty set when there's no such choice."""
+    kind, _, rest = picked.partition(":")
+    if kind == "system":
+        return {i for i, t in data["terminals"].items() if t["system"] == rest}
+    if kind == "planet":
+        return {i for i, t in data["terminals"].items() if planet(t) and f"{t['system']}:{planet(t).lower()}" == rest}
+    return {picked} & set(data["terminals"])
+
+
+def best(data, scu, speed, spool, budget=None, start=None, system=None, legal=False, minutes=30, sort="hour", now=None, end=None, only=None):
+    """The best buyer for each cargo at each terminal. `start`, `end` and `only` (for both ends) are sets of terminals.
     An hour is as many there-and-back trips as fit, returning empty."""
     now, illegal = now or time.time(), set(data["illegal"])
-    live = [p for p in data["prices"] if p["at"] in data["terminals"] and now - p["seen"] < TOO_OLD and not (legal and p["goods"] in illegal)
+    live = [p for p in data["prices"] if p["at"] in data["terminals"] and now - p["seen"] < TOO_OLD and (only is None or p["at"] in only) and not (legal and p["goods"] in illegal)
             and (not system or data["terminals"][p["at"]]["system"] == system)]
     buyers = {}
     for p in live:
-        if p["sell"] and not p["full"]:
+        if p["sell"] and not p["full"] and (not end or p["at"] in end):
             buyers.setdefault(p["goods"], []).append(p)
     found = {}
     for a in live:

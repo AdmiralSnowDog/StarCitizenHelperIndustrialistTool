@@ -15,6 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
+import advise
 import guide
 import live
 import nearby
@@ -138,12 +139,27 @@ def blueprint(db, uid):
         i["places"] = best_places(db, i["ore"]) if i["ore"] else []
     detail = db.execute("SELECT parts FROM detail WHERE blueprint = ?", (uid,)).fetchone()
     b["parts"] = json.loads(detail["parts"]) if detail else None
-    b["missions"] = rows(db, """SELECT min(m.id) AS id, m.title, m.faction, m.scope, m.systems, m.legal, m.released,
+    b["missions"] = rows(db, """SELECT min(m.id) AS id, group_concat(m.id) AS ids, m.title, m.faction, m.scope, m.systems, m.legal, m.released,
         count(*) AS variants, min(r.chance) AS chance_min, max(r.chance) AS chance_max, group_concat(DISTINCT m.min_rank) AS ranks
         FROM reward r JOIN mission m ON m.id = r.mission WHERE r.blueprint = ?
         GROUP BY m.title, m.faction, m.systems, m.released
         ORDER BY m.released DESC, max(r.chance) DESC, m.title""", (uid,))
+    known = advice(db, [i for m in b["missions"] for i in m["ids"].split(",")])
+    for m in b["missions"]:
+        # One row can stand for several versions: go by the hardest, and say when they differ.
+        found = sorted((known[i] for i in m.pop("ids").split(",") if i in known), key=lambda a: -1 if a["level"] is None else a["level"])
+        m["advice"] = found[-1] if found else None
+        m["varies"] = len({a["level"] for a in found if a["level"] is not None}) > 1
     return b
+
+
+def advice(db, ids):
+    """Solo and ship advice for these missions, for as many as are downloaded."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name = 'facts'").fetchone():
+        return {}
+    craft, marks = trade.load().get("craft", []), ",".join("?" * len(ids))
+    return {r["id"]: advise.advise(json.loads(r["data"]), r["description"], craft)
+            for r in rows(db, f"SELECT m.id, m.description, f.data FROM facts f JOIN mission m ON m.id = f.mission WHERE m.id IN ({marks})", ids)}
 
 
 def missions(db, q):
@@ -171,6 +187,7 @@ def mission(db, uid):
     m = one(db, "mission", uid)
     m["blueprints"] = rows(db, """SELECT b.id, b.name, b.type_label, r.chance FROM reward r JOIN blueprint b ON b.id = r.blueprint
                                   WHERE r.mission = ? ORDER BY r.chance DESC, b.name""", (uid,))
+    m["advice"] = advice(db, [uid]).get(uid)
     m["variants"] = rows(db, """SELECT id, min_rank, max_rank, reputation, (SELECT count(*) FROM reward WHERE mission = mission.id)
         AS blueprints FROM mission WHERE title = ? AND faction IS ? AND systems = ? AND released = ? ORDER BY reputation, id""",
                          (m["title"], m["faction"], m["systems"], m["released"]))
@@ -321,15 +338,18 @@ def trade_routes(q):
     if amounts["scu"] < 1 or amounts["minutes"] < 1 or (amounts["budget"] or 0) < 0:
         raise Problem(400, "Cargo space and minutes must be at least 1, and the budget can't be negative.")
     speed, spool = (ship["speed"], ship["spool"]) if ship and ship["speed"] else trade.usual_speed(data)
-    if q.get("from") and q["from"] not in data["terminals"]:
-        raise Problem(400, "That starting point isn't in the list.")
-    found = trade.best(data, amounts["scu"], speed, spool, amounts["budget"], {q["from"]} if q.get("from") else None, q.get("system"), q.get("legal") == "1",
-                       amounts["minutes"], "run" if q.get("sort") == "run" else "hour")
-    sellers = {p["at"] for p in data["prices"] if p["buy"]}
+    start, end = (trade.within(data, q[k]) if q.get(k) else None for k in ("from", "to"))
+    if start == set() or end == set():
+        raise Problem(400, "That place isn't in the list.")
+    kinds = {k for k in trade.KINDS if q.get(k) == "1"}
+    if q.get("law") not in (None, "", "yes", "no"):
+        raise Problem(400, "Pick a kind of law from the list.")
+    only = {i for i, t in data["terminals"].items() if (not kinds or t.get("kind") in kinds) and (not q.get("law") or bool(t.get("lawful")) == (q["law"] == "yes"))}
+    found = trade.best(data, amounts["scu"], speed, spool, amounts["budget"], start, q.get("system"), q.get("legal") == "1",
+                       amounts["minutes"], "run" if q.get("sort") == "run" else "hour", end=end, only=only)
     return {"scu": amounts["scu"], "minutes": amounts["minutes"], "speed": speed, "speed_known": bool(ship and ship["speed"]), "priced": data["priced"],
             "error": trade.STATE["error"], "total": len(found), "items": found[:trade.SHOWN], "ships": [{k: s[k] for k in ("id", "name", "scu")} for s in data["ships"]],
-            "terminals": sorted(({"id": i, "name": t["name"], "system": t["system"]} for i, t in data["terminals"].items() if i in sellers),
-                                key=lambda t: (t["system"], t["name"]))}
+            "starts": trade.choices(data, {p["at"] for p in data["prices"] if p["buy"]}), "ends": trade.choices(data, {p["at"] for p in data["prices"] if p["sell"]})}
 
 
 def live_state(tablet):
