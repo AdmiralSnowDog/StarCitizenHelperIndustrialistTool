@@ -43,6 +43,7 @@ LAMPS = ("Power", "Weapons", "Thrusters", "Shields", "Cooling", "Quantum drive",
 LAMP = {1: ("ok", False), 2: ("off", False), 3: ("minor", True), 4: ("minor", False), 5: ("major", True), 6: ("major", False)}  # (state, flashing)
 GEAR = {1: "up", 2: "moving", 3: "down", 4: "moving"}
 DOORS = {1: "open", 2: "closed"}
+SEATS = {6: "scanning", 7: "mining"}  # the operator modes SCHIT has something to say about
 MODES = {1: "Navigation", 2: "SCM", 3: "Stealth"}
 FRAME = {
     1: ("header", {1: ("sequence", "int"), 2: ("clock", "int")}),
@@ -58,7 +59,7 @@ FRAME = {
     6: ("actor", {
         1: ("vitals", {1: ("health", GAUGE), 2: ("oxygen", GAUGE), 3: ("food", GAUGE), 4: ("water", GAUGE), 8: ("gravity", "float")}),
         2: ("state", {
-            1: ("moving", "int"), 4: ("balance", "int"), 8: ("crime", "int"),
+            1: ("moving", "int"), 5: ("seat", "int"), 4: ("balance", "int"), 8: ("crime", "int"),
             6: ("location", {1: ("path", [NAME]), 2: ("law", NAME), 3: ("armistice", "bool")}),
             7: ("contract", {1: ("revision", "int"), 2: ("details", {
                 1: ("id", "text"), 2: ("title", "text"), 3: ("giver", "text"), 4: ("objective", {1: ("text", "text")}),
@@ -66,6 +67,7 @@ FRAME = {
         }),
         3: ("around", {3: ("breathable", "bool")}),
     }),
+    4: ("weapons", {3: ("group", "text"), 4: ("guns", [{1: ("name", "text"), 2: ("power", "bool"), 3: ("ready", "bool"), 4: ("chosen", "bool")}]), 5: ("pods", [{1: ("type", "int"), 2: ("left", "int")}])}),
     9: ("game", {1: ("state", "int"), 2: ("menu", "bool")}),
 }
 SHIP, SEATED, IN_GAME, TRAVELING = 1, 3, 3, 4
@@ -141,10 +143,30 @@ def alerts(now, clock):
     return sorted(found, key=lambda a: not a["urgent"])
 
 
+def gun_name(said):
+    """The game may send "KLWE_LaserRepeater_S4_1000000000001": the maker, the gun, its size and a number of its own."""
+    parts = re.sub(r"_\d{5,}$", "", said).split("_")
+    if len(parts) == 1:
+        return said or "Weapon"
+    if re.fullmatch(r"[A-Z0-9]{3,5}", parts[0]):
+        parts = parts[1:]
+    return " ".join(re.sub(r"(?<=[a-z])(?=[A-Z])", " ", p) for p in parts if p)
+
+
+def arms(said):
+    """Guns of a kind together, and what is left in the countermeasure pods (None when the ship has none of that sort)."""
+    guns = {}
+    for gun in said.get("guns", []):
+        kind = guns.setdefault(gun_name(gun.get("name", "")), [])
+        kind.append("ready" if gun.get("ready") else "waiting" if gun.get("power") else "off")
+    left = lambda kind: sum(p.get("left", 0) for p in said.get("pods", []) if p.get("type") == kind) if any(p.get("type") == kind for p in said.get("pods", [])) else None
+    return {"group": said.get("group", ""), "guns": [{"name": name, "states": states} for name, states in guns.items()], "decoys": left(1), "noise": left(2)}
+
+
 def simplify(frame, contract):
     """What the page shows. Protocol Buffers leaves out zeros, so a missing number inside a part that is there means 0."""
     actor, ship = frame.get("actor"), frame.get("vehicle", {}).get("state")
-    out = {"playing": frame.get("game", {}).get("state") == IN_GAME and actor is not None, "where": [], "ship": None, "body": None, "contract": None, "breathable": None, "alerts": []}
+    out = {"playing": frame.get("game", {}).get("state") == IN_GAME and actor is not None, "where": [], "ship": None, "body": None, "contract": None, "breathable": None, "alerts": [], "weapons": None, "seat": None}
     if actor is None:
         return out
     state, vitals = actor.get("state", {}), actor.get("vitals", {})
@@ -153,6 +175,7 @@ def simplify(frame, contract):
                armistice=location.get("armistice", False), balance=state.get("balance", 0), crime=state.get("crime", 0), seated=state.get("moving") == SEATED)
     out["body"] = {k: min(1, max(0, g.get("current", 0) / g["max"])) for k, g in vitals.items() if k != "gravity" and g.get("max")}
     out["gravity"] = vitals.get("gravity", 0) if vitals else None
+    out["seat"], out["weapons"] = SEATS.get(state.get("seat")), arms(frame["weapons"]) if "weapons" in frame else None
     if "around" in actor:  # the air where the player stands. The game doesn't say whether the helmet is on.
         out["breathable"] = actor["around"].get("breathable", False)
     if ship is not None:
@@ -186,7 +209,7 @@ class Game:
 
     def __init__(self):
         self.lock, self.wake = threading.Lock(), threading.Event()
-        self.call, self.started = None, False
+        self.call, self.started, self.paused = None, False, False
         self.forget()
         self.status, self.problem = "off", None
 
@@ -241,7 +264,8 @@ class Game:
             if sequence != self.sequence or self.now is None:  # the same number again means the stream is stuck
                 self.heard, self.sequence = time.monotonic(), sequence
                 self.count(now, self.heard)
-            self.now, self.status, self.problem = now, "connected", None
+            if not self.paused:  # switched off while this frame was being read
+                self.now, self.status, self.problem = now, "connected", None
 
     def snapshot(self):
         with self.lock:
@@ -255,6 +279,8 @@ class Game:
             self.call = channel.unary_stream(METHOD, request_serializer=lambda b: b, response_deserializer=lambda b: b)(
                 b"", metadata=(("authorization", f"Bearer {passphrase}"),))
             for data in self.call:
+                if self.paused:
+                    break
                 self.hear(data)
             return "waiting", "The game closed the connection."
         except grpc.RpcError as e:
@@ -272,7 +298,9 @@ class Game:
         while True:
             self.wake.clear()
             saved = settings()
-            if not grpc or not saved.get("passphrase"):
+            if self.paused:
+                status, problem, wait = "paused", None, None
+            elif not grpc or not saved.get("passphrase"):
                 status, problem, wait = "off", None if grpc else "This copy of SCHIT is missing the grpcio package.", None
             else:
                 try:
@@ -287,13 +315,24 @@ class Game:
 
     def start(self):
         if not self.started:
-            self.started = True
+            self.started, self.paused = True, bool(settings().get("paused"))
             threading.Thread(target=self.forever, daemon=True).start()
+
+    def pause(self, off):
+        """The player's own switch. It drops the connection, but keeps the passphrase and this session's money count."""
+        save(paused=off)
+        with self.lock:
+            self.paused, self.now, self.contract, self.revision = off, None, None, None
+            self.status, self.problem = "paused" if off else "waiting", None
+        self.hang_up()
 
     def restart(self):
         with self.lock:
             self.forget()
-            self.status, self.problem = "waiting", None
+            self.paused, self.status, self.problem = False, "waiting", None
+        self.hang_up()
+
+    def hang_up(self):
         self.wake.set()
         call = self.call
         if call:

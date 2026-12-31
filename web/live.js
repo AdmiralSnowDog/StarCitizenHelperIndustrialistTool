@@ -1,6 +1,8 @@
 import { h, api, num, table, link, time, plural } from "/app.js";
 import { instruments } from "/instruments.js";
 import { change, money } from "/money.js";
+import { lookup } from "/lookup.js";
+import { rocks } from "/rocks.js";
 
 /* The page asks for the game's state once a second, or four times while you sit in a ship so its dials move smoothly, and for advice only when something it depends on has changed. */
 
@@ -74,7 +76,7 @@ let chosen = null;
 const picked = () => { if (chosen == null) { try { chosen = localStorage.getItem("schit-live-ship") || ""; } catch { chosen = ""; } } return chosen; };
 const remember = (id) => { chosen = id; try { localStorage.setItem("schit-live-ship", id); } catch { /* private window: lasts until the tab closes */ } };
 
-const words = { waiting: "Waiting for the game", refused: "The game refused the connection", connected: "In the menus", off: "Not set up yet" };
+const words = { waiting: "Waiting for the game", refused: "The game refused the connection", connected: "In the menus", off: "Not set up yet", paused: "Telemetry is off. SCHIT isn't reading anything from your game." };
 
 export async function showLive() {
   const top = h("div", {}), bottom = h("div", {}), line = h("p", { role: "status" }), setup = h("div", {}), alarm = h("div", { role: "status" });
@@ -91,8 +93,13 @@ export async function showLive() {
     }
     routes.replaceChildren(...trades(a.trade).flat(9).filter(Boolean));
   };
-  const dials = instruments(), purse = money();
-  const page = h("div", {}, h("h1", {}, "Live"), line, alarm, top, dials.el, market, purse.el, bottom, setup);
+  const dials = instruments(), purse = money(), stones = rocks(), finder = lookup();
+  const power = h("button", { type: "button", class: "power", role: "switch", hidden: true, onclick: async () => {
+    power.disabled = true;
+    try { await send("pause", { off: power.getAttribute("aria-checked") === "true" }); await tick(); } catch (e) { line.textContent = e.message; }
+    power.disabled = false;
+  } }, "Telemetry");
+  const page = h("div", {}, h("h1", {}, "Live"), h("div", { class: "link" }, line, power), alarm, top, dials.el, stones.el, market, finder.el, purse.el, bottom, setup);
   let key = "", seated = false, asked = 0, setupFor = "", refuel = null;
   const warn = (now) => { dials.set(now); redraw(alarm, now && [now.alerts, refuel], warnings(now?.alerts || [], refuel)); };
 
@@ -100,7 +107,8 @@ export async function showLive() {
     let s;
     try { s = await api("live"); } catch (e) {
       const unpaired = e.message.includes("paired");
-      top.replaceChildren(); bottom.replaceChildren(); showTrades(null); purse.set(null); key = ""; refuel = null; warn(null);
+      power.hidden = true;
+      top.replaceChildren(); bottom.replaceChildren(); showTrades(null); purse.set(null); stones.set(null); key = ""; refuel = null; warn(null);
       line.textContent = unpaired ? "This device isn't paired yet. On the computer SCHIT runs on, open Live and press “Show a code”." : e.message;
       if (unpaired && setupFor !== "pair") {
         setupFor = "pair";
@@ -111,19 +119,22 @@ export async function showLive() {
       return;
     }
     const playing = s.now?.playing;
+    power.hidden = s.tablet || !s.ready;
+    power.setAttribute("aria-checked", String(s.status !== "paused"));
     line.className = playing ? "good" : "soft";
     line.textContent = playing ? "Connected to the game" : s.problem || words[s.status];
     seated = Boolean(playing && s.now.ship);
     warn(playing ? s.now : null);
+    finder.set((playing && (s.now.ship?.name || s.flown)) || "");
     top.replaceChildren(...(playing ? state(s).flat(9).filter(Boolean) : []));
-    const next = playing ? JSON.stringify([s.now.where, s.flown, s.now.balance, s.now.contract?.id, s.now.contract?.title, picked(), s.session?.began, s.session?.earned, s.session?.spent]) : "";
+    const next = playing ? JSON.stringify([s.now.where, s.now.seat, s.now.ship?.flies, s.flown, s.now.balance, s.now.contract?.id, s.now.contract?.title, picked(), s.session?.began, s.session?.earned, s.session?.spent]) : "";
     purse.pass();
-    if (!next) { bottom.replaceChildren(); showTrades(null); purse.set(null); key = ""; refuel = null; }
+    if (!next) { bottom.replaceChildren(); showTrades(null); purse.set(null); stones.set(null); key = ""; refuel = null; }
     else if (next !== key && Date.now() - asked > 3000) {
       const mine = asked = Date.now();
       try { const a = await api("live/nearby", { ship: picked() });
         if (asked !== mine) return; // another ship was picked meanwhile
-        bottom.replaceChildren(...advice(a).flat(9).filter(Boolean)); showTrades(a); purse.set(a.money); key = next; refuel = a.nearest?.find((n) => n.service === "refuel"); warn(s.now); } catch { /* the next tick tries again */ }
+        bottom.replaceChildren(...advice(a).flat(9).filter(Boolean)); showTrades(a); purse.set(a.money); stones.set(a.rocks); key = next; refuel = a.nearest?.find((n) => n.service === "refuel"); warn(s.now); } catch { /* the next tick tries again */ }
     }
     const want = s.tablet ? "none" : `${s.ready}${s.address}${s.tablets}`;
     if (want !== setupFor && !setup.contains(document.activeElement)) { setupFor = want; setup.replaceChildren(...(s.tablet ? [] : controls(s))); }

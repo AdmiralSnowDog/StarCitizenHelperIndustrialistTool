@@ -140,6 +140,23 @@ function height() {
   } };
 }
 
+/* A pip for each gun: full when it can fire, hollow when it can't yet, faint without power. Then what is left to throw at missiles. */
+const DROPS = { decoys: ["Decoys", "M12 1c1 4 5 6 5 11a5 5 0 0 1-10 0c0-2 1-3 2-4 0 2 1 3 2 3 1-3-1-6 1-10zM8 19h8v3H8z"], noise: ["Noise", "M11 1h2v6h-2zM11 17h2v6h-2zM1 11h6v2H1zM17 11h6v2h-6zM4 5.4L5.4 4l4 4L8 9.4zM14.6 16l1.4-1.4 4 4-1.4 1.4zM18.6 4L20 5.4l-4 4L14.6 8zM8 14.6L9.4 16l-4 4L4 18.6z"] };
+function arsenal() {
+  const el = h("ul", { class: "lamps arms", "aria-label": "Weapons and countermeasures" });
+  let shown = "";
+  return { el, set(w) {
+    const now = JSON.stringify(w);
+    if (now === shown) return;
+    shown = now;
+    const guns = (w?.guns || []).map((g) => { const ready = g.states.filter((x) => x === "ready").length;
+      return h("li", { "data-state": ready ? null : "minor" }, h("span", { class: "pips", "aria-hidden": "true" }, g.states.map((x) => h("i", { "data-gun": x }))), h("span", {}, g.name), h("b", {}, `${ready} of ${g.states.length} ready`)); });
+    const drops = Object.entries(DROPS).filter(([key]) => w?.[key] != null).map(([key, [name, path]]) => h("li", { "data-state": w[key] ? null : "major" }, s("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, s("path", { d: path })), h("span", {}, name), h("b", { class: "count" }, num(w[key]))));
+    el.replaceChildren(...[w?.group && h("li", {}, w.group), ...guns, ...drops].filter(Boolean));
+    el.hidden = !el.children.length;
+  } };
+}
+
 /* How the ship is being flown. Each has its own picture and words, so it can be read at a glance. */
 const LINK = "M10 7H7a5 5 0 0 0 0 10h3v-2.5H7a2.5 2.5 0 0 1 0-5h3zM14 7h3a5 5 0 0 1 0 10h-3v-2.5h3a2.5 2.5 0 0 0 0-5h-3z";
 const FLYING = {
@@ -174,14 +191,15 @@ function lamps() {
 
 export function instruments() {
   const body = Object.entries({ health: "Health", oxygen: "Oxygen", food: "Food", water: "Water" }).map(([key, name]) => [key, ring(name)]);
-  const hull = shields(), g = force(), rose = compass(), above = height(), hydrogen = ring("Hydrogen"), quantum = ring("Quantum"), boost = ring("Boost"), lights = lamps(), how = flying();
+  const hull = shields(), g = force(), rose = compass(), above = height(), hydrogen = ring("Hydrogen"), quantum = ring("Quantum"), boost = ring("Boost"), lights = lamps(), how = flying(), guns = arsenal();
   const name = h("h2", {}), about = h("p", { class: "soft" });
   const head = h("div", { class: "craft" }, name, how.el, about), own = [hull, g, rose, above, hydrogen, quantum, boost].map((d) => d.el);
-  const el = h("section", { hidden: true }, head, h("div", { class: "tiles" }, own, body.map(([, r]) => r.el)), lights.el);
+  const el = h("section", { hidden: true }, head, h("div", { class: "tiles" }, own, body.map(([, r]) => r.el)), guns.el, lights.el);
   return { el, set(now) {
     el.hidden = !now;
     if (!now) return;
     for (const [key, r] of body) r.set(now.body?.[key]);
+    guns.set(now.weapons); // a turret has these without a ship to fly
     const craft = now.ship;
     head.hidden = !craft;
     if (!craft) { for (const d of [...own, lights.el]) d.hidden = true; return; }

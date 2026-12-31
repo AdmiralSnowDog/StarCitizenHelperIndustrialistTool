@@ -1,5 +1,6 @@
 import json
 import re
+import sqlite3
 import struct
 import sys
 import tempfile
@@ -133,7 +134,7 @@ def market(*prices):
             "illegal": [9], "prices": list(prices), "raw": [{"goods": 50, "name": "Raw desk", "system": "Stanton", "sell": 3, "seen": NOW}],
             "ores": [{"id": 50, "name": "Beryl", "refined": 1}, {"id": 60, "name": "Gold", "refined": 2}],
             "refineries": [{"id": "r1", "name": "R1", "near": "R1", "system": "Stanton", "orbit": 1, "bonus": {"50": {"value": 8, "seen": NOW}}},
-                           {"id": "r2", "name": "R2", "near": "R2", "system": "Pyro", "orbit": 3, "bonus": {"50": {"value": -4, "seen": NOW}}}], "priced": NOW, "placed": NOW, "guide": [], "schema": trade.SCHEMA}
+                           {"id": "r2", "name": "R2", "near": "R2", "system": "Pyro", "orbit": 3, "bonus": {"50": {"value": -4, "seen": NOW}}}], "priced": NOW, "placed": NOW, "guide": [], "craft": [], "schema": trade.SCHEMA}
 
 
 class Trade(unittest.TestCase):
@@ -180,6 +181,15 @@ class Trade(unittest.TestCase):
             for bad in ({"ship": "99"}, {"scu": "x"}, {"scu": "0"}, {"minutes": "0"}, {"budget": "-5"}, {"from": "nowhere"}):
                 with self.assertRaises(service.Problem, msg=bad):
                     ask(**bad)
+
+    def test_craft(self):
+        wiki = [{"uuid": "u1", "name": "MISC Prospector", "game_name": "MISC Prospector", "manufacturer": {"code": "MISC", "name": "Musashi"}, "crew": {"min": 1, "max": 1}, "health": 900, "speed": {"scm": 200, "max": 1000}, "weaponry": {"pilot_dps": 50.5, "missiles": {"count": 4}}},
+                {"uuid": "u2", "name": "Big", "crew": {"min": 2, "max": 5}}, {"uuid": "u3", "name": "Big", "crew": {"min": 2, "max": 5}}]
+        sale = lambda name, price, how="buy": {"name": name, "price": price, "how": how}
+        spots = [{"id": "c1", "name": "Here", "vehicles": [sale("Prospector", 90), sale("Prospector", 5, "rent")]}, {"id": "c2", "name": "There", "vehicles": [sale("Prospector", 80), sale("Big One", 7)]}]
+        big, miner = trade.craft([{"uuid": "u2", "name": "Big One"}, {"uuid": "", "name": "Other"}], wiki, spots)
+        self.assertEqual((miner["name"], miner["buy"], miner["rent"]["id"], miner["crew"], miner["guns"], miner["missiles"], miner["scm"]), ("Prospector", {"id": "c2", "place": "There", "price": 80}, "c1", "1", 50.5, 4, 200))
+        self.assertEqual((big["crew"], big["buy"]["price"], big["hull"], big["rent"]), ("2 to 5", 7, None, None), "what nobody listed stays unknown")
 
     def test_download(self):
         t = lambda i, live=1: {"id": i, "type": "commodity", "is_available_live": live, "displayname": f"T{i}", "name": "", "star_system_name": "Stanton", "id_star_system": 68, "id_orbit": i, "orbit_name": "O", "is_player_owned": 1}
@@ -330,11 +340,11 @@ def pb(*fields):
     return out
 
 
-def frame(sequence=1, path=("Stanton", "Hurston", "Everus Harbor"), balance=5000, contract=None, ship="RSI Hauler", state=3, vitals=(), around=None, crime=0, fuel=(0.5,), kind=1, clock=0, dials=(), more=(), settings=None):
+def frame(sequence=1, path=("Stanton", "Hurston", "Everus Harbor"), balance=5000, contract=None, ship="RSI Hauler", state=3, vitals=(), around=None, crime=0, fuel=(0.5,), kind=1, clock=0, dials=(), more=(), settings=None, weapons=None, seat=0):
     where = pb(*[(1, pb((1, "x"), (2, p))) for p in path], (3, True))
-    actor = pb((1, pb((1, pb((1, 50.0), (2, 100.0))), *vitals)), (2, pb((1, 3), (4, balance), (6, where), (8, crime), *([(7, contract)] if contract else []))), *([(3, around)] if around is not None else []))
+    actor = pb((1, pb((1, pb((1, 50.0), (2, 100.0))), *vitals)), (2, pb((1, 3), (4, balance), (5, seat), (6, where), (8, crime), *([(7, contract)] if contract else []))), *([(3, around)] if around is not None else []))
     vehicle = pb((2, pb((1, ship or ""), (4, kind), (8, pb((3, pb((1, 120.0), *enumerate(fuel, 2), *dials)), (1, pb((1, False), (2, 3))), *([(2, settings)] if settings else []))), (10, pb((1, 0.25))), *more, (99, "new in a later version"))))
-    return pb((1, pb((1, sequence), (2, clock))), (9, pb((1, state))), (6, actor), *([(3, vehicle)] if ship else []))
+    return pb((1, pb((1, sequence), (2, clock))), (9, pb((1, state))), (6, actor), *([(3, vehicle)] if ship else []), *([(4, weapons)] if weapons else []))
 
 
 class Live(unittest.TestCase):
@@ -403,6 +413,33 @@ class Live(unittest.TestCase):
             self.assertEqual((ship["coupled"], ship["cruise"]), (coupled, cruise))
         self.game.hear(frame(settings=pb((1, on)), kind=2))
         self.assertIsNone(self.game.snapshot()["now"]["ship"]["coupled"], "a ground vehicle")
+
+    def test_weapons(self):
+        gun = lambda name, power, ready: (4, pb((1, name), (2, power), (3, ready), (4, True)))
+        self.game.hear(frame(weapons=pb((2, 0), gun("KLWE_LaserRepeater_S4_1000000000001", True, True), gun("KLWE_LaserRepeater_S4_1000000000002", True, False), gun("CF-227 Badger Laser Repeater", False, False), (5, pb((1, 1), (2, 48))), (5, pb((1, 1), (2, 2))), (5, pb((1, 2))))))
+        self.assertEqual(self.game.snapshot()["now"]["weapons"], {"group": "", "decoys": 50, "noise": 0, "guns": [{"name": "Laser Repeater S4", "states": ["ready", "waiting"]}, {"name": "CF-227 Badger Laser Repeater", "states": ["off"]}]})
+        self.game.hear(frame(2))
+        self.assertIsNone(self.game.snapshot()["now"]["weapons"])
+        self.assertEqual((live.gun_name(""), live.gun_name("Turret_Main")), ("Weapon", "Turret Main"))
+
+    def test_rocks_while_scanning(self):
+        for said, ours in (("ARC-L1 Wide Forest Station", "ARC L1"), ("ArcCorp Lagrange Point 1", "ARC L1"), ("PYR1 L4", "PYR1 L4"), ("Everus Harbor", "Everus Harbor")):
+            self.assertEqual(nearby.mine_name(said), ours)
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.row_factory = sqlite3.Row
+        db.execute("CREATE TABLE ore (id, name)")
+        db.execute("CREATE TABLE deposit (ore, place, system, method, share_pct, signature, cluster_min, cluster_max, rock, main)")
+        db.executemany("INSERT INTO ore VALUES (?, ?)", [("a", "Gold"), ("b", "Tin")])
+        db.executemany("INSERT INTO deposit VALUES (?, ?, ?, ?, ?, ?, 2, 4, ?, ?)", [("a", "Ita", "Stanton", "Ship", 10, 3000, "Gold", 1), ("b", "Ita", "Stanton", "Ship", 10, 3000, "Gold", 0), ("b", "Ita", "Stanton", "Ship", 30, 4000, "Tin", 1),
+                       ("b", "Shed", "Stanton", "Hand", 99, 1, "Tin", 1), ("a", "ARC L1", "Stanton", "Ship", 5, 3000, "Gold", 1), ("a", "Aaron Halo", "Stanton", "Ship", 5, 3000, "Gold", 1)])
+        at = lambda *path, method="Ship": nearby.rocks(db, list(path), method)
+        got = at("Stanton System", "Stanton", "Hurston", "Ita", "Shed")
+        self.assertEqual((got["place"], [(i["name"], i["signature"], i["also"]) for i in got["items"]]), ("Ita", [("Tin", 4000, []), ("Gold", 3000, ["Tin"])]), "an outpost's hand mining doesn't hide the moon's rocks")
+        self.assertEqual((at("Stanton System", "Stanton", "ARC-L1 Wide Forest Station")["place"], at("Stanton System", "Stanton")["sure"]), ("ARC L1", False))
+        self.assertEqual((at("Stanton System", "Ita", method="Vehicle")["items"], at("Pyro System", "Ita")["items"], at()), ([], [], None))
+        self.game.hear(frame(seat=7))
+        self.assertEqual(self.game.snapshot()["now"]["seat"], "mining")
 
     def test_session_earnings(self):
         clock, n = [1000.0], [0]
@@ -519,7 +556,7 @@ class Live(unittest.TestCase):
         self.assertEqual(self.ask(here, "/api/live/settings", {"passphrase": "x"}, **{"X-SCHIT": "0"})[0], 404)
         for path in ("/api/live", "/api/live/nearby"):
             self.assertEqual(self.ask(tablet, path)[0], 401)
-        for path in ("/api/live/settings", "/api/live/code", "/api/live/forget", "/api/live/off", "/api/sync"):
+        for path in ("/api/live/settings", "/api/live/pause", "/api/live/code", "/api/live/forget", "/api/live/off", "/api/sync"):
             self.assertEqual(self.ask(tablet, path, {})[0], 403, path)
         self.assertEqual(self.ask(tablet, "/api/live/pair", {"code": ""})[0], 400)
         code = self.ask(here, "/api/live/code", {})[1]["code"]
@@ -546,7 +583,21 @@ class Live(unittest.TestCase):
         for bad in ({"address": "http://x/y"}, {"address": "x:80"}, {"passphrase": "a\nb"}, {"passphrase": "x" * 129}):
             with self.assertRaises(service.Problem, msg=bad):
                 service.change_live("settings", bad)
+        self.game.hear(frame(balance=500))
+        service.change_live("pause", {"off": True})
+        self.assertEqual((live.settings()["passphrase"], live.settings()["paused"], self.game.snapshot()["status"], self.game.snapshot()["now"]), ("secret", True, "paused", None))
+        self.game.hear(frame(2, balance=700))
+        self.assertIsNone(self.game.snapshot()["now"], "a frame already on its way isn't shown")
+        service.change_live("pause", {"off": False})
+        self.game.hear(frame(3, balance=700))
+        self.assertEqual((self.game.snapshot()["status"], self.game.snapshot()["session"]["gained"]), ("connected", 200), "the count goes on where it was")
+        service.change_live("pause", {"off": True})
+        again = live.Game()
+        with mock.patch.object(live.threading, "Thread"):
+            again.start()
+        self.assertTrue(again.paused, "still off after a restart")
         service.change_live("off", {})
+        self.assertFalse(self.game.paused)
         self.assertEqual(live.settings()["passphrase"], "")
 
     def places(self):

@@ -28,6 +28,35 @@ def locate(data, path):
     return here
 
 
+POINTS = {"ArcCorp": "ARC", "Crusader": "CRU", "Hurston": "HUR", "microTech": "MIC"}
+
+
+def mine_name(name):
+    """The game says "ARC-L1 Wide Forest Station" or "ArcCorp Lagrange Point 1" where the mining data says "ARC L1"."""
+    long = re.fullmatch(r"(\w+) Lagrange Point (\d)", name)
+    if long and long[1] in POINTS:
+        return f"{POINTS[long[1]]} L{long[2]}"
+    short = re.match(r"([A-Z]{3}\d?)[- ]L(\d)\b", name)
+    return f"{short[1]} L{short[2]}" if short else name
+
+
+def rocks(db, path, method):
+    """What can be mined around here with this kind of vehicle. Each rock comes with what else is in it."""
+    if not path:
+        return None
+    system = path[0].split()[0]
+    tries = [(mine_name(p), True) for p in reversed(path[1:])]
+    if path[-1] == "Stanton":  # open space: the game doesn't say whether that is inside the belt
+        tries = [("Aaron Halo", False)]
+    for place, sure in tries:
+        found = [dict(r) for r in db.execute("""SELECT DISTINCT o.id, o.name, d.rock, d.main, d.share_pct AS share, d.signature, d.cluster_min AS least, d.cluster_max AS most
+            FROM deposit d JOIN ore o ON o.id = d.ore WHERE d.place = ? COLLATE NOCASE AND d.system LIKE ? AND d.method = ? ORDER BY d.share_pct DESC, o.name""", (place, system + "%", method))]
+        if found:
+            items = [{**{k: r[k] for k in ("id", "name", "share", "signature", "least", "most")}, "also": sorted({o["name"] for o in found if o["rock"] == r["rock"] and not o["main"]})} for r in found if r["main"]]
+            return {"place": place, "sure": sure, "items": list({(i["id"], i["signature"], i["share"]): i for i in items}.values())}
+    return {"place": path[-1], "sure": True, "items": []}
+
+
 def nearest(data, here):
     """The closest place with each service, in the same system. Within one planet's reach, the same moon comes first."""
     if not here or not here["orbit"]:

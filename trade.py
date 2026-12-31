@@ -16,7 +16,7 @@ import guide
 import sync
 
 API = os.environ.get("SCHIT_TRADE_API", "https://api.uexcorp.uk/2.0")
-SCHEMA = 5                     # raise when the shape of the file changes
+SCHEMA = 6                     # raise when the shape of the file changes
 PRICES_EVERY = 3600
 PLACES_EVERY = 7 * 24 * 3600   # terminals, distances, ships, refinery bonuses and the location guide
 TOO_OLD = 30 * 24 * 3600       # a price nobody has confirmed for this long isn't worth flying for
@@ -39,10 +39,10 @@ def simple(name):
     return re.sub(r"[^a-z0-9]", "", (name or "").lower())
 
 
-def ships(vehicles):
+def ships(vehicles, wiki):
     """UEX has the cargo sizes, the wiki has the quantum speeds (metres a second, with the stock drive)."""
     speeds = {}
-    for v in sync.pages("vehicles"):
+    for v in wiki:
         q = v.get("quantum") or {}
         if q.get("quantum_speed"):
             speeds[v["uuid"]] = speeds[simple(v["name"])] = (q["quantum_speed"], q.get("quantum_spool_time") or 0)
@@ -54,6 +54,30 @@ def ships(vehicles):
             speed, spool = speeds.get(v["uuid"]) or speeds.get(simple(v["name_full"])) or next(filter(None, shorter), (None, None))
             found.append({"id": v["id"], "name": v["name"], "scu": v["scu"], "speed": speed, "spool": spool})
     return sorted(found, key=lambda s: s["name"])
+
+
+def craft(vehicles, wiki, spots):
+    """Every ship and vehicle in the game files, as it comes from the maker, with the cheapest place to buy and rent it."""
+    offers = {}
+    for p in spots:
+        for o in p["vehicles"]:
+            best = offers.setdefault(simple(o["name"]), {})
+            if o["how"] not in best or o["price"] < best[o["how"]]["price"]:
+                best[o["how"]] = {"id": p["id"], "place": p["name"], "price": o["price"]}
+    known = {v["uuid"]: v["name"] for v in vehicles if v.get("uuid")}
+    found = {}
+    for v in wiki:
+        maker, crew, speed, arms = (v.get(k) or {} for k in ("manufacturer", "crew", "speed", "weaponry"))
+        name = v["name"].removeprefix(f"{maker.get('code')} ")
+        sold = offers.get(simple(known.get(v["uuid"]))) or offers.get(simple(name)) or {}
+        least, most = crew.get("min"), crew.get("max")
+        one = {"name": name, "game": v.get("game_name") or "", "maker": maker.get("name") or "", "role": v.get("role") or v.get("career") or "",
+               "crew": f"{least} to {most}" if least and most and least < most else str(most or least or ""), "length": (v.get("dimension") or {}).get("length"),
+               "hull": v.get("health"), "shield": v.get("shield_hp"), "guns": arms.get("pilot_dps"), "missiles": (arms.get("missiles") or {}).get("count") or 0,
+               "scm": speed.get("scm"), "top": speed.get("max"), "scu": v.get("cargo_capacity"), "buy": sold.get("buy"), "rent": sold.get("rent")}
+        if name not in found or (one["buy"] and not found[name]["buy"]):  # the wiki lists a few twice
+            found[name] = {"id": v["uuid"], **one}
+    return sorted(found.values(), key=lambda s: s["name"])
 
 
 def refining(terminals, commodities):
@@ -85,8 +109,9 @@ def places():
     for system in sorted({t["system_id"] for t in terminals.values()}):
         for d in fetch(f"orbits_distances/id_star_system/{system}"):
             gaps[f"{d['id_orbit_origin']}-{d['id_orbit_destination']}"] = float(d["distance"])
-    return {"terminals": terminals, "gaps": gaps, "ships": ships(vehicles),
-            "illegal": [c["id"] for c in commodities if c["is_illegal"]], **refining(listed, commodities), "guide": guide.download(fetch, listed, vehicles), "placed": int(time.time())}
+    wiki, spots = list(sync.pages("vehicles")), guide.download(fetch, listed, vehicles)
+    return {"terminals": terminals, "gaps": gaps, "ships": ships(vehicles, wiki), "craft": craft(vehicles, wiki, spots),
+            "illegal": [c["id"] for c in commodities if c["is_illegal"]], **refining(listed, commodities), "guide": spots, "placed": int(time.time())}
 
 
 def prices():

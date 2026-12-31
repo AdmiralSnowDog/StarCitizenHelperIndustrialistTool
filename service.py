@@ -29,7 +29,7 @@ HALO = json.loads((HERE / "halo.json").read_text())
 BANDS = {b["band"]: b for b in HALO["aaron_halo"]["bands"]}
 PAGE = 50
 FILES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"), "/maps.js": ("maps.js", "text/javascript"),
-         "/live.js": ("live.js", "text/javascript"), "/instruments.js": ("instruments.js", "text/javascript"), "/money.js": ("money.js", "text/javascript"), "/theme.js": ("theme.js", "text/javascript"), "/style.css": ("style.css", "text/css"), "/icon.svg": ("icon.svg", "image/svg+xml"),
+         "/live.js": ("live.js", "text/javascript"), "/instruments.js": ("instruments.js", "text/javascript"), "/money.js": ("money.js", "text/javascript"), "/lookup.js": ("lookup.js", "text/javascript"), "/rocks.js": ("rocks.js", "text/javascript"), "/theme.js": ("theme.js", "text/javascript"), "/style.css": ("style.css", "text/css"), "/icon.svg": ("icon.svg", "image/svg+xml"),
          **{f"/logo-{n}.png": (f"logo-{n}.png", "image/png") for n in ("default", "origin", "rsi", "anvil", "robotech", "genesis", "akira", "bebop", "silentrunning", "bladerunner", "battlebeyond")}}
 
 
@@ -343,7 +343,7 @@ def live_nearby(picked=None):
     now = said["now"]
     if not now or not now["playing"]:
         return {"playing": False}
-    data, out = trade.load(), {"playing": True, "here": None, "nearest": [], "trade": None, "contract": None, "ships": [], "money": live.GAME.money(), "services": {k: v[0] for k, v in guide.SERVICES.items()}}
+    data, out = trade.load(), {"playing": True, "here": None, "nearest": [], "trade": None, "contract": None, "ships": [], "rocks": None, "money": live.GAME.money(), "services": {k: v[0] for k, v in guide.SERVICES.items()}}
     if data:
         here = nearby.locate(data, now["where"])
         out["here"] = here and {k: here[k] for k in ("system", "label", "place")}
@@ -357,10 +357,11 @@ def live_nearby(picked=None):
             out["trade"] = {"ship": {k: flown[k] for k in ("id", "name", "scu")}, "scope": scope, "budget": now["balance"], "items": found[:5]}
         else:
             out["trade"] = {"ship": flown and {k: flown[k] for k in ("id", "name", "scu")}, "scope": scope, "budget": now["balance"], "items": []}
-    if now["contract"] and sync.DB.exists():
+    if (now["contract"] or now["seat"]) and sync.DB.exists():
         db = sync.connect()
         try:
-            out["contract"] = nearby.contract(db, now["contract"])
+            out["contract"] = now["contract"] and nearby.contract(db, now["contract"])
+            out["rocks"] = nearby.rocks(db, now["where"], "Ship" if now["ship"] is None or now["ship"]["flies"] else "Vehicle") if now["seat"] else None
         finally:
             db.close()
     return out
@@ -374,11 +375,13 @@ def change_live(what, sent):
             raise Problem(400, "The address should look like 192.168.1.20 or 192.168.1.20:2942.")
         if not passphrase or len(passphrase) > 128 or not passphrase.isascii() or not passphrase.isprintable():
             raise Problem(400, "Paste the passphrase from the game's options.")
-        live.save(address=address, passphrase=passphrase)
+        live.save(address=address, passphrase=passphrase, paused=False)
         live.GAME.restart()
     elif what == "off":
-        live.save(passphrase="")
+        live.save(passphrase="", paused=False)
         live.GAME.restart()
+    elif what == "pause":
+        live.GAME.pause(sent.get("off") is True)
     elif what == "code":
         return live.new_code()
     elif what == "forget":
@@ -403,6 +406,8 @@ def answer(path, q):
         return refining(q)
     if parts == ["locations"]:
         return locations(q)
+    if parts == ["vehicles"]:
+        return {"items": prices()["craft"]}
     if len(parts) == 2 and parts[0] == "location":
         return location(parts[1])
     if not sync.DB.exists():
