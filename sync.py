@@ -244,7 +244,7 @@ def build(version):
     if have.get("version") == version and have.get("schema") == str(SCHEMA):  # same patch: keep the slow stage's work
         old = connect()
         insert(db, "detail", [tuple(r) for r in old.execute("SELECT * FROM detail")])
-        if old.execute("SELECT 1 FROM sqlite_master WHERE name = 'facts'").fetchone():
+        if has_facts(old):
             db.execute("CREATE TABLE facts (mission TEXT PRIMARY KEY, data TEXT)")
             insert(db, "facts", [tuple(r) for r in old.execute("SELECT * FROM facts")])
         old.close()
@@ -285,6 +285,11 @@ def add_details(version):
             db.commit()
             STATE["done"] = start + len(batch)
     db.close()
+
+
+def has_facts(db):
+    """Not there until stage 3 has begun: older data was built without it."""
+    return db.execute("SELECT 1 FROM sqlite_master WHERE name = 'facts'").fetchone() is not None
 
 
 def add_facts(version):

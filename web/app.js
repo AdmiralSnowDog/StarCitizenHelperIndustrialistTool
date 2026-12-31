@@ -303,7 +303,7 @@ async function trade({ system, ...args }) {
       h("p", {}, "Lawful means UEX lists the place under the United Empire of Earth. That includes the gateways in Pyro, and leaves out outlaw places in Stanton such as Grim HEX.")));
 }
 
-const spot = (s) => (s.spot ? link("location", s.spot, s.name) : s.name);
+export const spot = (s) => (s.spot ? link("location", s.spot, s.name) : s.name);
 const ties = (rows) => rows.filter((s) => s.profit === rows[0].profit && s.scu === rows[0].scu).length - 1;
 const signed = (n) => (n > 0 ? `+${n}%` : n < 0 ? `\u2212${-n}%` : "0%");
 const listed = (names) => names.slice(0, -1).join(", ") + (names.length > 1 ? " and " : "") + names.at(-1);

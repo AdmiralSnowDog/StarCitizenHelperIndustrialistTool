@@ -31,9 +31,10 @@ WEB = HERE / "web"
 HALO = json.loads((HERE / "halo.json").read_text())
 BANDS = {b["band"]: b for b in HALO["aaron_halo"]["bands"]}
 PAGE = 50
-FILES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"), "/maps.js": ("maps.js", "text/javascript"),
-         "/live.js": ("live.js", "text/javascript"), "/instruments.js": ("instruments.js", "text/javascript"), "/money.js": ("money.js", "text/javascript"), "/lookup.js": ("lookup.js", "text/javascript"), "/objective.js": ("objective.js", "text/javascript"), "/rocks.js": ("rocks.js", "text/javascript"), "/theme.js": ("theme.js", "text/javascript"), "/style.css": ("style.css", "text/css"), "/icon.svg": ("icon.svg", "image/svg+xml"),
-         **{f"/logo-{n}.png": (f"logo-{n}.png", "image/png") for n in ("default", "origin", "rsi", "anvil", "robotech", "genesis", "akira", "bebop", "silentrunning", "bladerunner", "battlebeyond")}}
+KINDS = {"js": "text/javascript", "css": "text/css", "svg": "image/svg+xml", "png": "image/png"}
+FILES = {"/": ("index.html", "text/html"), **{f"/{name}": (name, KINDS[name.rsplit(".")[-1]]) for name in (
+    "app.js", "live.js", "instruments.js", "money.js", "lookup.js", "objective.js", "rocks.js", "maps.js", "theme.js", "style.css", "icon.svg",
+    *(f"logo-{n}.png" for n in ("default", "origin", "rsi", "anvil", "robotech", "genesis", "akira", "bebop", "silentrunning", "bladerunner", "battlebeyond")))}}
 
 
 class Problem(Exception):
@@ -157,7 +158,7 @@ def blueprint(db, uid):
 
 def advice(db, ids):
     """Solo and ship advice for these missions, for as many as are downloaded."""
-    if not db.execute("SELECT 1 FROM sqlite_master WHERE name = 'facts'").fetchone():
+    if not sync.has_facts(db):
         return {}
     craft, marks = trade.load().get("craft", []), ",".join("?" * len(ids))
     return {r["id"]: advise.advise(json.loads(r["data"]), r["description"], craft)
@@ -188,7 +189,7 @@ class Hardest:
 def missions(db, q):
     where, args, having = ["1"], [], ""
     db.create_aggregate("hardest", 2, Hardest)
-    facts = "(SELECT data FROM facts WHERE mission = mission.id)" if db.execute("SELECT 1 FROM sqlite_master WHERE name = 'facts'").fetchone() else "NULL"
+    facts = "(SELECT data FROM facts WHERE mission = mission.id)" if sync.has_facts(db) else "NULL"
     if q.get("alone"):
         if q["alone"] not in ("0", "1", "2", "unclear"):
             raise Problem(400, "Pick an answer from the list.")
@@ -211,7 +212,7 @@ def missions(db, q):
     found = paged(db, f"""SELECT min(id) AS id, title, faction, scope, systems, legal, released, count(*) AS variants, hardest({facts}, description) AS alone,
         group_concat(DISTINCT min_rank) AS ranks, (SELECT count(*) FROM reward WHERE mission = min(mission.id)) AS blueprints""",
                  f"FROM mission WHERE {' AND '.join(where)} GROUP BY title, faction, systems, released{having}", args,
-                  "title COLLATE NOCASE, faction", number(q, "page", 0))
+                 "title COLLATE NOCASE, faction", number(q, "page", 0))
     for m in found["items"]:
         hard, varies = map(int, (m["alone"] or "-1 0").split())
         m["advice"] = m.pop("alone") and {"level": None if hard < 0 else hard, "solo": "Not clear" if hard < 0 else advise.LEVELS[hard]}
@@ -373,7 +374,7 @@ def trade_routes(q):
                for k, d in (("scu", ship["scu"] if ship else 100), ("budget", None), ("minutes", 30))}
     if amounts["scu"] < 1 or amounts["minutes"] < 1 or (amounts["budget"] or 0) < 0:
         raise Problem(400, "Cargo space and minutes must be at least 1, and the budget can't be negative.")
-    speed, spool = (ship["speed"], ship["spool"]) if ship and ship["speed"] else trade.usual_speed(data)
+    speed, spool = trade.speed(data, ship)
     start, end = (trade.within(data, q[k]) if q.get(k) else None for k in ("from", "to"))
     if start == set() or end == set():
         raise Problem(400, "That place isn't in the list.")
@@ -384,7 +385,7 @@ def trade_routes(q):
     found = trade.best(data, amounts["scu"], speed, spool, amounts["budget"], start, q.get("system"), q.get("legal") == "1",
                        amounts["minutes"], "run" if q.get("sort") == "run" else "hour", end=end, only=only, goods=trade.cargo(data, q["cargo"]) if q.get("cargo") else None)
     return {"scu": amounts["scu"], "minutes": amounts["minutes"], "speed": speed, "speed_known": bool(ship and ship["speed"]), "priced": data["priced"],
-            "error": trade.STATE["error"], "total": len(found), "items": found[:trade.SHOWN], "ships": [{k: s[k] for k in ("id", "name", "scu")} for s in data["ships"]],
+            "error": trade.STATE["error"], "total": len(found), "items": found[:trade.SHOWN], "ships": [trade.brief(s) for s in data["ships"]],
             "cargo": trade.searchable(data), "starts": trade.choices(data, {p["at"] for p in data["prices"] if p["buy"]}), "ends": trade.choices(data, {p["at"] for p in data["prices"] if p["sell"]})}
 
 
@@ -395,12 +396,13 @@ def page_version():
 
 def live_state(tablet, picked=None):
     saved, said = live.settings(), live.GAME.snapshot()
-    return {**said, "runs": loaded_runs(saved, said, picked), "page": page_version(), "tablet": tablet, **({} if tablet else {"address": saved["address"], "ready": bool(saved["passphrase"]), "tablets": len(saved["tablets"])})}
+    out = {**said, "runs": loaded_runs(saved, said, picked), "page": page_version(), "tablet": tablet}
+    return out if tablet else {**out, "address": saved["address"], "ready": bool(saved["passphrase"]), "tablets": len(saved["tablets"])}
 
 
 RUNS = 6  # loaded at once
 _runs = threading.RLock()
-_plan = [None, None]  # the last plan and what it was made for: the page asks up to four times a second
+_plans = {}  # by ship, the last plan and what it was made for: a page asks up to four times a second, and each can pick its own ship
 
 
 def saved_runs(saved):
@@ -415,60 +417,65 @@ def loaded_runs(saved, said, picked=None):
     with _runs:
         nearby.settle(data, runs, live.GAME.moves(), live.GAME.runs)
         items = [{**{k: r[k] for k in ("id", "name", "from", "to", "scu", "buy", "sell", "cost")}, "kind": r.get("kind"), **live.GAME.runs[r["id"]]} for r in runs]
-        now, ship = said["now"], next((s for s in data["ships"] if str(s["id"]) == picked), None) or said["flown"] and nearby.ship(data, said["flown"])
+        now, ship = said["now"], nearby.ship(data, picked, said["flown"])
         here = nearby.locate(data, now["where"]) if now else None
-        came = next((r["from"] for r in reversed(items) if r["stage"] == 1 and r["from"]["spot"] and r["from"] != r["to"]), None)
-        came = came and next(({"place": {"id": p["id"], "name": p["name"]}, "orbit": p["orbit"], "system": p["system"], "label": p["name"]} for p in data["guide"] if p["id"] == came["spot"]), None)
         if here and here["orbit"]:
             live.GAME.left = here
-        here, since = nearby.start(here, live.GAME.left or came)
+        here, since = nearby.start(here, live.GAME.left or nearby.origin(data, items))
         tracked = nearby.goal(data, now["contract"], here and here["system"]) if now else None
-        key = json.dumps([tracked, since, [(r["id"], r["scu"], r["stage"]) for r in items], here and [here["place"], here["orbit"]], ship and ship["id"], data["priced"]])
-        if _plan[0] != key:
-            speed, spool = (ship["speed"], ship["spool"]) if ship and ship["speed"] else trade.usual_speed(data)
-            _plan[:] = key, nearby.plan(data, [r for r in items if r["stage"] < 2] + ([tracked] if tracked else []), here, ship["scu"] if ship else None, speed, spool, bool(since))
-            _plan[1]["since"] = since
-        return {"items": items, "plan": _plan[1]}
+        about, uid = [tracked, since, [(r["id"], r["scu"], r["stage"]) for r in items], here and [here["place"], here["orbit"]], data["priced"]], ship and ship["id"]
+        if uid not in _plans or _plans[uid][0] != about:
+            todo = [r for r in items if r["stage"] < 2] + ([tracked] if tracked else [])
+            _plans[uid] = about, {**nearby.plan(data, todo, here, ship and ship["scu"], *trade.speed(data, ship), away=bool(since)), "since": since}
+        return {"items": items, "plan": _plans[uid][1]}
 
 
 def change_route(sent):
     with _runs:
-        runs, ledger = saved_runs(live.settings()), live.GAME.runs
-        keep = lambda runs: live.save(runs=runs, route=None)
-        if "id" not in sent and sent.get("clear"):
-            return keep([])
+        runs = saved_runs(live.settings())
         if "id" in sent:
-            run = next((r for r in runs if r["id"] == sent["id"]), None)
-            if not run:
-                raise Problem(400, "That trade route isn't loaded any more.")
-            if sent.get("clear"):
-                return keep([r for r in runs if r is not run])
-            if "scu" in sent:
-                if type(sent["scu"]) is not int or not 0 < sent["scu"] <= 100000:
-                    raise Problem(400, "The amount should be a whole number of SCU, at least 1.")
-                run.update(scu=sent["scu"], cost=sent["scu"] * run["buy"])
-            elif sent.get("stage") in (1, 2):
-                run["marked"] = sent["stage"]
-            elif sent.get("stage") == 0:
-                # Going back to the start also forgets what was paid before.
-                run.update(marked=0, loaded=round(time.time() * 1000))
-                ledger.pop(run["id"], None)
-            else:
-                raise Problem(400, "Pick what to change.")
-            return keep(runs)
-        hauled = "mission" in sent
-        new = nearby.haul(prices(), sent) if hauled else nearby.load(prices(), sent)
-        if not new and hauled:
-            raise Problem(400, "Say what it is, and pick the places from the list.")
-        if not new:
-            raise Problem(400, "That route isn't on offer any more.")
-        same = lambda r: (r["name"], r["from"]["id"], r["to"]["id"]) == (new["name"], new["from"]["id"], new["to"]["id"])
-        # Loading one again that hasn't started only updates it.
-        runs = [r for r in runs if not (same(r) and max(r["marked"], ledger.get(r["id"], {}).get("stage", 0)) == 0)]
-        if len(runs) >= RUNS:
-            raise Problem(400, f"{RUNS} runs are planned already. Remove one on the Live page first.")
-        at = round(time.time() * 1000)
-        keep([*runs, {**new, "id": max([at, *(r["id"] + 1 for r in runs)]), "loaded": at, "marked": new.get("marked", 0)}])
+            runs = change_run(runs, sent)
+        elif sent.get("clear"):
+            runs = []
+        else:
+            runs = add_run(runs, sent)
+        live.save(runs=runs, route=None)
+
+
+def change_run(runs, sent):
+    run = next((r for r in runs if r["id"] == sent["id"]), None)
+    if not run:
+        raise Problem(400, "That trade route isn't loaded any more.")
+    if sent.get("clear"):
+        return [r for r in runs if r is not run]
+    if "scu" in sent:
+        if type(sent["scu"]) is not int or not 0 < sent["scu"] <= nearby.MOST:
+            raise Problem(400, "The amount should be a whole number of SCU, at least 1.")
+        run.update(scu=sent["scu"], cost=sent["scu"] * run["buy"])
+    elif sent.get("stage") in (1, 2):
+        run["marked"] = sent["stage"]
+    elif sent.get("stage") == 0:
+        # Going back to the start also forgets what was paid before.
+        run.update(marked=0, loaded=round(time.time() * 1000))
+        live.GAME.runs.pop(run["id"], None)
+    else:
+        raise Problem(400, "Pick what to change.")
+    return runs
+
+
+def add_run(runs, sent):
+    mission = "mission" in sent
+    new = (nearby.haul if mission else nearby.load)(prices(), sent)
+    if not new:
+        raise Problem(400, "Say what it is, and pick the places from the list." if mission else "That route isn't on offer any more.")
+    # Loading one again that hasn't started only updates it.
+    ends = lambda r: (r["name"], r["from"]["id"], r["to"]["id"])
+    begun = lambda r: r["marked"] or live.GAME.runs.get(r["id"], {}).get("stage")
+    runs = [r for r in runs if ends(r) != ends(new) or begun(r)]
+    if len(runs) >= RUNS:
+        raise Problem(400, f"{RUNS} runs are planned already. Remove one on the Live page first.")
+    at = round(time.time() * 1000)
+    return [*runs, {"marked": 0, **new, "id": max([at, *(r["id"] + 1 for r in runs)]), "loaded": at}]
 
 
 def live_nearby(picked=None):
@@ -477,21 +484,19 @@ def live_nearby(picked=None):
     now = said["now"]
     if not now or not now["playing"]:
         return {"playing": False}
-    data, out = trade.load(), {"playing": True, "here": None, "nearest": [], "trade": None, "contract": None, "ships": [], "rocks": None, "money": live.GAME.money(), "places": [], "services": {k: v[0] for k, v in guide.SERVICES.items()}}
+    data, out = trade.load(), {"playing": True, "here": None, "nearest": [], "trade": None, "contract": None, "ships": [], "rocks": None, "money": live.GAME.money(), "places": [],
+                               "services": {k: v[0] for k, v in guide.SERVICES.items()}}
     if data:
         here = nearby.locate(data, now["where"])
         out["here"] = here and {k: here[k] for k in ("system", "label", "place")}
         out["places"] = sorted({p["name"] for p in data["guide"]})
         out["nearest"] = nearby.nearest(data, here)
-        out["ships"] = [{k: s[k] for k in ("id", "name", "scu")} for s in data["ships"]]
-        flown = next((s for s in data["ships"] if str(s["id"]) == picked), None) or said["flown"] and nearby.ship(data, said["flown"])
+        out["ships"] = [trade.brief(s) for s in data["ships"]]
+        flown = nearby.ship(data, picked, said["flown"])
         start, scope = nearby.sellers(data, here)
+        out["trade"] = {"ship": flown and trade.brief(flown), "scope": scope, "budget": now["balance"], "items": []}
         if flown and start and now["balance"] > 0:
-            speed, spool = (flown["speed"], flown["spool"]) if flown["speed"] else trade.usual_speed(data)
-            found = trade.best(data, flown["scu"], speed, spool, now["balance"], start, legal=True)
-            out["trade"] = {"ship": {k: flown[k] for k in ("id", "name", "scu")}, "scope": scope, "budget": now["balance"], "items": found[:5]}
-        else:
-            out["trade"] = {"ship": flown and {k: flown[k] for k in ("id", "name", "scu")}, "scope": scope, "budget": now["balance"], "items": []}
+            out["trade"]["items"] = trade.best(data, flown["scu"], *trade.speed(data, flown), now["balance"], start, legal=True)[:5]
     if (now["contract"] or now["seat"]) and sync.DB.exists():
         db = sync.connect()
         try:

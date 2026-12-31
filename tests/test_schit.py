@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import sqlite3
 import struct
@@ -805,8 +806,24 @@ class Live(unittest.TestCase):
 
     def test_ships(self):
         data = {"ships": [{"name": n} for n in ("Cutlass Black", "Aurora Mk I MR", "Constellation Mk IV Taurus", "Mustang Alpha", "Mustang Alpha Vindicator")]}
-        name = lambda said: (nearby.ship(data, said) or {}).get("name")
+        name = lambda said: (nearby.ship(data, None, said) or {}).get("name")
         self.assertEqual((name("RSI Aurora Mk I MR"), name("Consolidated Outland Mustang Alpha Vindicator"), name("Greycat PTV")), ("Aurora Mk I MR", "Mustang Alpha Vindicator", None))
+
+    def test_picked_ship(self):
+        data = {"ships": [{"id": 1, "name": "Cutlass Black"}, {"id": 2, "name": "Aurora Mk I MR"}]}
+        name = lambda picked, flown: (nearby.ship(data, picked, flown) or {}).get("name")
+        self.assertEqual((name("1", "RSI Aurora Mk I MR"), name("", "RSI Aurora Mk I MR"), name("9", None), name(None, None)), ("Cutlass Black", "Aurora Mk I MR", None, None))
+
+    def test_unusable_prices_are_read_once(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(sync, "DATA", Path(folder)), mock.patch.object(trade, "_data", {}), mock.patch.object(trade, "_tried", None):
+            file = Path(folder) / "trade.json"
+            file.write_text('{"schema": 1}')
+            with mock.patch.object(trade.json, "loads", wraps=json.loads) as reads:
+                self.assertEqual((trade.load(), trade.load(), reads.call_count), ({}, {}, 1))
+            good = {"schema": trade.SCHEMA}
+            file.write_text(json.dumps(good))
+            os.utime(file, (1, 1))
+            self.assertEqual(trade.load(), good)
 
     def test_contract_titles(self):
         for ours, theirs, same in (("Wanted: (target name)", "Wanted: Bob  Smith", True), ("Defend (location) from Outlaws", "Defend Shady Glen From Outlaws", True), ("Defend (location) from Outlaws", "Defend Shady Glen", False),

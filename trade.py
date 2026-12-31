@@ -23,7 +23,7 @@ TOO_OLD = 30 * 24 * 3600       # a price nobody has confirmed for this long isn'
 SHOWN = 50
 STATE = {"error": None}
 _lock = threading.Lock()
-_data = {}
+_data, _tried = {}, None
 
 
 def fetch(path):
@@ -130,14 +130,16 @@ def raw_prices(where):
 
 
 def load():
-    global _data
-    if not _data and (sync.DATA / "trade.json").exists():
+    global _data, _tried
+    path = sync.DATA / "trade.json"
+    if not _data and path.exists() and _tried != (saved := path.stat().st_mtime_ns):
         try:
-            _data = json.loads((sync.DATA / "trade.json").read_text())
+            found = json.loads(path.read_text())
+            if found.get("schema") == SCHEMA:
+                _data = found
         except ValueError:  # cut off half way through a write: download it again
             pass
-        if _data.get("schema") != SCHEMA:
-            _data = {}
+        _tried = saved  # an unusable file is read once, not on every request. Set last, or a request meanwhile would find nothing
     return _data
 
 
@@ -261,15 +263,13 @@ def best(data, scu, speed, spool, budget=None, start=None, system=None, legal=Fa
                 continue
             gap, profit = distance(data, a["at"], b["at"]), units * (b["sell"] - a["buy"])
             trip = None if gap is None else minutes + 2 * ((gap * 1e9 / speed + spool) / 60 if gap else 0)
-            row = {"goods": a["name"], "goods_id": a["goods"], "illegal": a["goods"] in illegal, "from": {**place(data, a["at"]), "price": a["buy"]},
-                   "to": {**place(data, b["at"]), "price": b["sell"]}, "scu": units, "limit": limit, "demand_known": bool(b["demand"]),
-                   "cost": units * a["buy"], "profit": profit, "distance": gap, "minutes": trip,
-                   "hour": None if trip is None else round(profit * 60 / trip), "seen": min(a["seen"], b["seen"])}
-            rank = (row["hour"] or 0, profit) if sort == "hour" else (profit, row["hour"] or 0)
+            hour = None if trip is None else round(profit * 60 / trip)
+            rank = (hour or 0, profit) if sort == "hour" else (profit, hour or 0)
             key = a["goods"], a["at"], goods is not None and b["at"]
             if key not in found or rank > found[key][0]:
-                found[key] = rank, row
-    return [row for _, row in sorted(found.values(), key=lambda f: f[0], reverse=True)]
+                found[key] = rank, a, b, {"scu": units, "limit": limit, "cost": units * a["buy"], "profit": profit, "distance": gap, "minutes": trip, "hour": hour}
+    return [{"goods": a["name"], "goods_id": a["goods"], "illegal": a["goods"] in illegal, "from": {**place(data, a["at"]), "price": a["buy"]}, "to": {**place(data, b["at"]), "price": b["sell"]},
+             "demand_known": bool(b["demand"]), "seen": min(a["seen"], b["seen"]), **sums} for _, a, b, sums in sorted(found.values(), key=lambda f: f[0], reverse=True)]
 
 
 def place(data, uid):
@@ -277,7 +277,13 @@ def place(data, uid):
     return {"id": uid, "name": t["name"], "near": t["near"], "system": t["system"], "spot": t.get("spot")}
 
 
-def usual_speed(data):
-    """For a ship the wiki has no drive for, or none picked."""
+def brief(ship):
+    return {k: ship[k] for k in ("id", "name", "scu")}
+
+
+def speed(data, ship):
+    """Quantum speed and spool time. A typical drive if the wiki has none for this ship, or no ship is picked."""
+    if ship and ship["speed"]:
+        return ship["speed"], ship["spool"]
     known = [s for s in data["ships"] if s["speed"]]
     return (statistics.median(s["speed"] for s in known), statistics.median(s["spool"] for s in known)) if known else (3e8, 5)

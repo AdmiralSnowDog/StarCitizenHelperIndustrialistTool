@@ -81,11 +81,14 @@ def nearest(data, here):
     return found
 
 
+MOST = 100000  # SCU in one run: far more than any ship holds, it only keeps nonsense out
+
+
 def load(data, sent):
     """A route picked on the Trade page, with today's prices from our own list rather than the page's word. None if it no longer exists."""
     price = lambda at, side: next((p for p in data["prices"] if p["at"] == at and p["goods"] == sent.get("goods") and p[side]), None)
     a, b, scu = price(sent.get("from"), "buy"), price(sent.get("to"), "sell"), sent.get("scu")
-    if not a or not b or a["at"] not in data["terminals"] or b["at"] not in data["terminals"] or type(scu) is not int or not 0 < scu <= 100000:
+    if not a or not b or a["at"] not in data["terminals"] or b["at"] not in data["terminals"] or type(scu) is not int or not 0 < scu <= MOST:
         return None
     return {"name": a["name"], "from": trade.place(data, a["at"]), "to": trade.place(data, b["at"]), "scu": scu, "buy": a["buy"], "sell": b["sell"], "cost": scu * a["buy"]}
 
@@ -136,7 +139,7 @@ def haul(data, sent):
     """Mission cargo typed in by hand. None if a place isn't known. Nothing to pick up means it's aboard already."""
     find = lambda name: next((named(p) for p in data["guide"] if plain(str(name)) in (plain(p["name"]), plain(p["short"]))), None) if name else None
     name, a, b, scu = str(sent.get("mission") or "").strip()[:60], find(sent.get("from")), find(sent.get("to")), sent.get("scu")
-    if not name or not b or sent.get("from") and not a or type(scu) is not int or not 0 <= scu <= 100000:
+    if not name or not b or sent.get("from") and not a or type(scu) is not int or not 0 <= scu <= MOST:
         return None
     return {"kind": "mission", "name": name, "from": a or b, "to": b, "scu": scu, "buy": 0, "sell": 0, "cost": 0, "marked": 0 if a else 1}
 
@@ -158,6 +161,13 @@ def goal(data, contract, system):
 
 
 STOP = 15  # minutes to land, load and leave: half of what the Trade page allows a trip
+
+
+def origin(data, runs):
+    """Where the cargo aboard was bought, in the shape `locate` gives. The newest run counts."""
+    came = next((r["from"]["spot"] for r in reversed(runs) if r["stage"] == 1 and r["from"]["spot"] and r["from"] != r["to"]), None)
+    p = next((p for p in data["guide"] if p["id"] == came), None)
+    return p and {"place": {"id": p["id"], "name": p["name"]}, "orbit": p["orbit"], "system": p["system"], "label": p["name"]}
 
 
 def start(here, last):
@@ -204,12 +214,12 @@ def plan(data, runs, here, hold, speed, spool, away=False):
             return best
         return rest(tuple(r["stage"] for r in runs), None)
 
-    free, fits = quickest(None), quickest(hold) if hold else None
-    trips = None if not hold or fits and fits[0] <= free[0] + 1e-9 else "extra" if fits else "over"
-    if hold and trips is None and sum(r["scu"] for r in runs if r["stage"] == 1) > hold:
-        trips = "over"
+    aboard = sum(r["scu"] for r in runs if r["stage"] == 1)
+    free = quickest(None)
+    fits = quickest(hold) if hold else free
+    trips = "over" if not fits or hold and aboard > hold else "extra" if fits[0] > free[0] + 1e-9 else None
     minutes, order = fits or free
-    stops, at, load, total = [], None, sum(r["scu"] for r in runs if r["stage"] == 1), 0
+    stops, at, load, total = [], None, aboard, 0
     for i, s in order:
         r = runs[i]
         spot = r["to" if s else "from"]
@@ -235,8 +245,11 @@ def sellers(data, here):
     return (around, "around") if around else (set(), None)
 
 
-def ship(data, name):
-    """The game says "RSI Aurora Mk I MR", UEX says "Aurora Mk I MR": the longest name that fits."""
+def ship(data, picked, name):
+    """The ship picked on the page, or else the one last flown. The game says "RSI Aurora Mk I MR", UEX says "Aurora Mk I MR": the longest name that fits."""
+    chosen = picked and next((s for s in data["ships"] if str(s["id"]) == picked), None)
+    if chosen or not name:
+        return chosen or None
     said = trade.simple(name)
     return max((s for s in data["ships"] if trade.simple(s["name"]) in said), key=lambda s: len(s["name"]), default=None)
 

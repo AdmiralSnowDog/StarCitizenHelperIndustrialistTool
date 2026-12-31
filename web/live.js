@@ -1,4 +1,4 @@
-import { h, api, send, num, table, link, time, plural } from "/app.js";
+import { h, api, send, num, table, link, spot, time, plural } from "/app.js";
 import { instruments } from "/instruments.js";
 import { change, money } from "/money.js";
 import { lookup } from "/lookup.js";
@@ -17,9 +17,14 @@ function form(fields, button, done) {
 
 const fact = (name, value) => (value ? h("div", {}, h("dt", {}, name), h("dd", {}, value)) : null);
 
+const left = (n) => (n.contract?.ends ? Math.round((n.contract.ends - Date.now()) / 60000) * 60 : 0); // whole minutes, in seconds
+
+/* Everything `state` draws from. */
+const shown = (s) => { const n = s.now; return [n.where, n.ship && [n.ship.travel?.to, n.ship.travel && Math.round(n.ship.travel.eta || 0)], s.flown, n.balance, s.session?.gained, s.session?.hour, n.crime, n.armistice, n.breathable, n.contract, left(n)]; };
+
 function state(s) {
   const n = s.now, ship = n.ship, earned = s.session;
-  const ends = n.contract?.ends ? Math.round((n.contract.ends - Date.now()) / 60000) * 60 : 0;
+  const ends = left(n);
   return [
     h("dl", { class: "facts" }, fact("Where", n.where.slice(-2).reverse().join(", ") || "Unknown"), fact("Ship", ship ? null : s.flown ? `On foot. Last flew ${s.flown}` : "On foot"),
       fact("Balance", `${num(n.balance)} aUEC`), fact("This session", earned && change(earned.gained)), fact("Per hour", earned?.hour != null ? change(earned.hour) : null), fact("CrimeStat", n.crime ? h("span", { class: "warn" }, num(n.crime)) : "None"), fact("Armistice zone", n.armistice ? "Yes" : "No"),
@@ -34,10 +39,10 @@ function state(s) {
 const warnings = (list, refuel) => (list.length ? [h("ul", { class: "alerts" }, list.map((a) => h("li", { class: a.urgent && "urgent" }, h("strong", {}, a.urgent ? "Urgent: " : "Warning: "), a.text,
   ["quantum", "hydrogen"].includes(a.what) && refuel && (refuel.here ? [". You can refuel here, at ", link("location", refuel.id, refuel.name)] : [". Nearest refuel: ", link("location", refuel.id, refuel.name)]))))] : []);
 
-/* Redraws a part only when it has changed, so a screen reader doesn't repeat it every second. */
+/* Redraws a part only when it has changed: a screen reader doesn't repeat it every second, and a link in it stays put to be clicked. */
 function redraw(part, about, nodes) {
   const now = JSON.stringify(about);
-  if (part.shows !== now) { part.shows = now; part.replaceChildren(...nodes); }
+  if (part.shows !== now) { part.shows = now; part.replaceChildren(...nodes().flat(9).filter(Boolean)); }
 }
 
 function advice(a) {
@@ -55,7 +60,6 @@ function advice(a) {
 }
 
 function trades(t) {
-  const spot = (p) => (p.spot ? link("location", p.spot, p.name) : p.name);
   return [
       t.items.length ? [h("p", { class: "soft" }, `In a ${t.ship.name} (${num(t.ship.scu)} SCU) with your whole balance, loading up ${t.scope === "here" ? "right here" : "nearby"}. Legal goods only.`),
         table([["Cargo", (r) => h("span", {}, r.goods, loader(r))], ["Buy at", (r) => spot(r.from)], ["Sell at", (r) => spot(r.to)], ["Load", (r) => `${num(r.scu)} SCU`, 1], ["Cost", (r) => num(r.cost), 1],
@@ -96,14 +100,14 @@ export async function showLive() {
   } }, "Telemetry");
   const page = h("div", {}, h("h1", {}, "Live"), h("div", { class: "link" }, line, power), alarm, top, run.el, dials.el, stones.el, market, finder.el, purse.el, bottom, setup);
   let version = "", key = "", seated = false, asked = 0, setupFor = "", refuel = null;
-  const warn = (now) => { dials.set(now); redraw(alarm, now && [now.alerts, refuel], warnings(now?.alerts || [], refuel)); };
+  const warn = (now) => { dials.set(now); redraw(alarm, now && [now.alerts, refuel], () => warnings(now?.alerts || [], refuel)); };
 
   const tick = async () => {
     let s;
     try { s = await api("live", { ship: picked() }); } catch (e) {
       const unpaired = e.message.includes("paired");
       power.hidden = true; run.set(null);
-      top.replaceChildren(); bottom.replaceChildren(); showTrades(null); purse.set(null); stones.set(null); key = ""; refuel = null; warn(null);
+      redraw(top, false, () => []); bottom.replaceChildren(); showTrades(null); purse.set(null); stones.set(null); key = ""; refuel = null; warn(null);
       line.textContent = unpaired ? "This device isn't paired yet. On the computer SCHIT runs on, open Live and press “Show a code”." : e.message;
       if (unpaired && setupFor !== "pair") {
         setupFor = "pair";
@@ -125,7 +129,7 @@ export async function showLive() {
     warn(playing ? s.now : null);
     run.set(s.runs, playing ? s.now : null, s.tablet);
     finder.set((playing && (s.now.ship?.name || s.flown)) || "");
-    top.replaceChildren(...(playing ? state(s).flat(9).filter(Boolean) : []));
+    redraw(top, playing && shown(s), () => (playing ? state(s) : []));
     const next = playing ? JSON.stringify([s.now.where, s.now.seat, s.now.ship?.flies, s.flown, s.now.balance, s.now.contract?.id, s.now.contract?.title, picked(), s.session?.began, s.session?.earned, s.session?.spent]) : "";
     purse.pass();
     if (!next) { bottom.replaceChildren(); showTrades(null); purse.set(null); stones.set(null); key = ""; refuel = null; }

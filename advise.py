@@ -3,6 +3,7 @@ It goes by the briefing, the danger rating, the enemies the game files list and 
 import re
 
 LEVELS = ["Solo", "Solo if experienced", "Bring a group"]
+PEACEFUL = {"Ship Mining", "Hand Mining", "Salvage", "Refueling", "Delivery", "Courier", "Hauling", "Hauling - Interstellar", "Collection", "Wikelo - Vehicles", "Wikelo - Other Items", "Maintenance"}
 DANGER = {"Moderate": 1, "High": 1, "Very High": 2, "Extreme": 2}
 NOT_ENEMIES = re.compile(r"recipient|fakeship|escortship|shiptodefend|allies|friendly|salvage|civ", re.I)
 HELP = r"back-?up|wingm[ae]n|friends|allies|support ships|buddy|team of|strong group|strike team|mercenary team"
@@ -71,7 +72,6 @@ def solo(f, text):
     return (level if why else None), why
 
 
-PEACEFUL = {"Ship Mining", "Hand Mining", "Salvage", "Refueling", "Delivery", "Courier", "Hauling", "Hauling - Interstellar", "Collection", "Wikelo - Vehicles", "Wikelo - Other Items", "Maintenance"}
 JOBS = {"Ship Mining": ("Mining ship", ["Mining"]), "Salvage": ("Salvage ship", ["Salvage"]), "Refueling": ("Refuelling ship", ["Refueling"])}
 
 

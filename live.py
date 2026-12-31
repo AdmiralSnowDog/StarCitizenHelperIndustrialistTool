@@ -159,8 +159,10 @@ def arms(said):
     for gun in said.get("guns", []):
         kind = guns.setdefault(gun_name(gun.get("name", "")), [])
         kind.append("ready" if gun.get("ready") else "waiting" if gun.get("power") else "off")
-    left = lambda kind: sum(p.get("left", 0) for p in said.get("pods", []) if p.get("type") == kind) if any(p.get("type") == kind for p in said.get("pods", [])) else None
-    return {"group": said.get("group", ""), "guns": [{"name": name, "states": states} for name, states in guns.items()], "decoys": left(1), "noise": left(2)}
+    pods = {}
+    for p in said.get("pods", []):
+        pods[p.get("type")] = pods.get(p.get("type"), 0) + p.get("left", 0)
+    return {"group": said.get("group", ""), "guns": [{"name": name, "states": states} for name, states in guns.items()], "decoys": pods.get(1), "noise": pods.get(2)}
 
 
 def simplify(frame, contract):

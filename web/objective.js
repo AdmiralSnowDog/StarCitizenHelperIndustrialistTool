@@ -1,4 +1,4 @@
-import { h, num, link, send } from "/app.js";
+import { h, num, link, send, spot } from "/app.js";
 
 /* Trade routes picked on the Trade page and mission cargo added by hand, followed on the Live page. The server works out how far along each one is and the best order of stops. */
 export const loader = (r) => h("button", { type: "button", class: "load", onclick: async (e) => {
@@ -38,7 +38,6 @@ export function objective(refresh) {
   el.hidden = true;
 
   const button = (text, sent, about) => h("button", { type: "button", "aria-label": about ? `${text}: ${about}` : null, onclick: () => change(sent) }, text);
-  const spot = (p) => (p.spot ? link("location", p.spot, p.name) : p.name);
   const signed = (n) => `${n < 0 ? "−" : "+"}${num(Math.abs(n))} aUEC`;
   const away = (stop, first, since) => (first && since && stop.distance != null ? `${num(Math.round(stop.distance))} Gm from ${since}` : stop.here ? h("strong", { class: "good" }, "You're here") : stop.distance ? `${num(Math.round(stop.distance))} Gm ${first ? "away" : "on"}` : stop.distance === 0 ? "In the same area" : "Distance not known");
   const amount = (a, tablet) => (tablet ? `${num(a.scu)} SCU` : h("label", {}, h("input", { type: "number", min: 1, max: 100000, value: a.scu, "aria-label": `SCU of ${a.name}`, onchange: (e) => { const scu = Number(e.target.value); e.target.blur(); change({ id: a.id, scu }); } }), " SCU"));
