@@ -27,6 +27,8 @@ except ImportError:
 METHOD = "/sc.game.telemetry.v1.GameTelemetryService/TelemetryStream"
 ADDRESS = os.environ.get("SCHIT_GAME", "127.0.0.1:2942")
 FROZEN = 5         # seconds without a new frame before what we have counts as old
+AWAY = 3600        # seconds out of the game before the next visit counts as a new session
+SETTLED = 600      # seconds of play before a figure per hour means anything
 CODE_LASTS = 300
 GUESSES = 5
 LOW, VERY_LOW = 25, 10       # percent of fuel, food or water left
@@ -114,6 +116,8 @@ def alerts(now, clock):
     gauges = [("food", "Food", body.get("food")), ("water", "Water", body.get("water"))]
     if ship and ship["flies"]:  # a ground vehicle's hydrogen always reads 0
         gauges = [("quantum", "Quantum fuel", ship["quantum"]), ("hydrogen", "Hydrogen fuel", ship["hydrogen"]), *gauges]
+    if now["breathable"] is False:
+        found.append({"what": "air", "urgent": True, "text": "No breathable air. Put your helmet on"})
     for what, name, share in gauges:
         if share is not None and round(share * 100) <= LOW:
             found.append({"what": what, "urgent": round(share * 100) <= VERY_LOW, "text": f"{name} is at {round(share * 100)}%"})
@@ -165,6 +169,22 @@ class Game:
 
     def forget(self):
         self.now, self.heard, self.contract, self.revision, self.flown, self.sequence = None, 0, None, None, None, None
+        self.session = None
+
+    def count(self, now, at):
+        """How far the balance has moved this session, and how long was spent playing. Only ever in memory."""
+        if not now["playing"] or not now["balance"]:  # it reads 0 until the server has sent it
+            return
+        s = self.session
+        if s is None or at - s["seen"] > AWAY:
+            s = self.session = {"start": now["balance"], "seen": at, "played": 0}
+        elif at - s["seen"] < FROZEN:  # time in the menus or disconnected isn't playing
+            s["played"] += at - s["seen"]
+        s.update(seen=at, gained=now["balance"] - s["start"])
+
+    def earned(self):
+        s = self.session
+        return s and {"gained": s["gained"], "played": round(s["played"]), "hour": round(s["gained"] * 60 / (s["played"] // 60)) if s["played"] >= SETTLED else None}
 
     def hear(self, data):
         frame = read(data, FRAME)
@@ -182,13 +202,14 @@ class Game:
             sequence = frame.get("header", {}).get("sequence")
             if sequence != self.sequence or self.now is None:  # the same number again means the stream is stuck
                 self.heard, self.sequence = time.monotonic(), sequence
+                self.count(now, self.heard)
             self.now, self.status, self.problem = now, "connected", None
 
     def snapshot(self):
         with self.lock:
             fresh = self.now is not None and time.monotonic() - self.heard < FROZEN
             status = "waiting" if self.status == "connected" and not fresh else self.status
-            return {"status": status, "problem": self.problem, "now": self.now if fresh and status == "connected" else None, "flown": self.flown}
+            return {"status": status, "problem": self.problem, "now": self.now if fresh and status == "connected" else None, "flown": self.flown, "session": self.earned()}
 
     def connect(self, address, passphrase):
         channel = grpc.insecure_channel(address, options=[("grpc.keepalive_time_ms", 30000), ("grpc.enable_http_proxy", 0)])

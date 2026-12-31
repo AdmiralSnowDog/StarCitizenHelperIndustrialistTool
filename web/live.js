@@ -22,12 +22,15 @@ const gauge = (name, value) => (value == null ? null : h("div", { class: "gauge"
   h("meter", { min: 0, max: 1, low: 0.25, high: 0.5, optimum: 1, value, "aria-label": name })));
 const fact = (name, value) => (value ? h("div", {}, h("dt", {}, name), h("dd", {}, value)) : null);
 
+const change = (n) => `${n > 0 ? "+" : n < 0 ? "−" : ""}${num(Math.abs(n))} aUEC`;
+
 function state(s) {
-  const n = s.now, ship = n.ship;
+  const n = s.now, ship = n.ship, earned = s.session;
   const ends = n.contract?.ends ? Math.round((n.contract.ends - Date.now()) / 60000) * 60 : 0;
   return [
     h("dl", { class: "facts" }, fact("Where", n.where.slice(-2).reverse().join(", ") || "Unknown"), fact("Ship", ship ? ship.name : s.flown ? `On foot. Last flew ${s.flown}` : "On foot"),
-      fact("Balance", `${num(n.balance)} aUEC`), fact("CrimeStat", n.crime ? h("span", { class: "warn" }, num(n.crime)) : "None"), fact("Armistice zone", n.armistice ? "Yes" : "No"),
+      fact("Balance", `${num(n.balance)} aUEC`), fact("This session", earned && change(earned.gained)), fact("Per hour", earned?.hour != null ? change(earned.hour) : null), fact("CrimeStat", n.crime ? h("span", { class: "warn" }, num(n.crime)) : "None"), fact("Armistice zone", n.armistice ? "Yes" : "No"),
+      fact("Air", n.breathable == null ? null : n.breathable ? "Breathable" : h("span", { class: "warn" }, "Not breathable")),
       fact("Speed", ship?.speed != null ? `${num(Math.round(ship.speed))} m/s` : null),
       fact("Quantum travel", ship?.travel ? `${ship.travel.to || "Under way"}${ship.travel.eta ? `, ${time(Math.round(ship.travel.eta))}` : ""}` : null)),
     h("div", { class: "gauges" }, ship ? [gauge("Ship health", ship.health), gauge("Shields", ship.shields), gauge("Hydrogen", ship.hydrogen), gauge("Quantum fuel", ship.quantum)] : null,
@@ -37,10 +40,6 @@ function state(s) {
       h("p", { class: "soft" }, n.contract.total > 0 && `${n.contract.done} of ${plural(n.contract.total, "objective")} done. `, ends > 0 && `${time(ends)} left.`)],
   ];
 }
-
-/* The game doesn't share whether the helmet is on, only whether the air around you is safe without one. */
-const air = (safe) => (safe == null ? [] : [h("p", { class: `air ${safe ? "safe" : "unsafe"}` }, h("strong", {}, safe ? "Air is safe" : "No breathable air"),
-  h("span", {}, safe ? "Check your helmet before you step outside" : "Put your helmet on"))]);
 
 const warnings = (list, refuel) => (list.length ? [h("ul", { class: "alerts" }, list.map((a) => h("li", { class: a.urgent && "urgent" }, h("strong", {}, a.urgent ? "Urgent: " : "Warning: "), a.text,
   ["quantum", "hydrogen"].includes(a.what) && refuel && (refuel.here ? [". You can refuel here, at ", link("location", refuel.id, refuel.name)] : [". Nearest refuel: ", link("location", refuel.id, refuel.name)]))))] : []);
@@ -84,7 +83,7 @@ const remember = (id) => { chosen = id; try { localStorage.setItem("schit-live-s
 const words = { waiting: "Waiting for the game", refused: "The game refused the connection", connected: "In the menus", off: "Not set up yet" };
 
 export async function showLive() {
-  const top = h("div", {}), bottom = h("div", {}), line = h("p", { role: "status" }), setup = h("div", {}), breath = h("div", { role: "status" }), alarm = h("div", { role: "status" });
+  const top = h("div", {}), bottom = h("div", {}), line = h("p", { role: "status" }), setup = h("div", {}), alarm = h("div", { role: "status" });
   // The ship list stays put while the rest is redrawn, or it would close as you choose.
   const ship = h("select", { onchange: () => { remember(ship.value); asked = 0; tick(); } }), routes = h("div", {});
   const market = h("section", { hidden: true }, h("h2", {}, "Best trades from here"), h("div", { class: "filters" }, h("label", {}, "Ship", ship)), routes);
@@ -98,9 +97,9 @@ export async function showLive() {
     }
     routes.replaceChildren(...trades(a.trade).flat(9).filter(Boolean));
   };
-  const page = h("div", {}, h("h1", {}, "Live"), line, breath, alarm, top, bottom, market, setup);
+  const page = h("div", {}, h("h1", {}, "Live"), line, alarm, top, bottom, market, setup);
   let key = "", asked = 0, setupFor = "", refuel = null;
-  const warn = (now) => { redraw(breath, now?.breathable, air(now?.breathable)); redraw(alarm, now && [now.alerts, refuel], warnings(now?.alerts || [], refuel)); };
+  const warn = (now) => redraw(alarm, now && [now.alerts, refuel], warnings(now?.alerts || [], refuel));
 
   const tick = async () => {
     let s;

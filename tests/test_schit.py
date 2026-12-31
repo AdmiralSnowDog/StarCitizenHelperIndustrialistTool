@@ -379,10 +379,35 @@ class Live(unittest.TestCase):
         self.assertEqual(ends(59), [("contract", True, "Your contract runs out in less than a minute")])
         self.assertEqual(self.alerts(clock=clock, contract=pb((1, 1), (2, pb((2, "No limit"))))), [])
 
+    def test_session_earnings(self):
+        clock, n = [1000.0], [0]
+
+        def play(seconds, balance, **said):
+            for _ in range(max(1, seconds)):
+                clock[0], n[0] = clock[0] + bool(seconds), n[0] + 1
+                self.game.hear(frame(n[0], balance=balance, **said))
+            got = self.game.snapshot()["session"]
+            return got and (got["gained"], got["played"], got["hour"])
+
+        with mock.patch.object(live.time, "monotonic", side_effect=lambda: clock[0]):
+            self.assertIsNone(play(3, 0), "the balance hasn't arrived")
+            self.assertEqual(play(0, 5000), (0, 0, None))
+            self.assertEqual(play(300, 4000), (-1000, 300, None), "too early for a figure per hour")
+            self.assertEqual(play(5, 0), (-1000, 300, None), "a missing balance isn't a loss")
+            self.assertEqual(play(900, 8000, state=1), (-1000, 300, None), "the menus don't count as playing")
+            self.assertEqual(play(301, 8000), (3000, 600, 18000))
+            self.assertEqual(play(59, 8000), (3000, 659, 18000), "it holds still for a minute at a time")
+            clock[0] += live.AWAY + 1
+            self.assertEqual(play(0, 9000), (0, 0, None), "a new session")
+            self.game.forget()
+            self.assertIsNone(self.game.snapshot()["session"])
+
     def test_breathable_air(self):
         for around, breathable in ((None, None), (pb((3, True)), True), (pb((1, -60.0)), False), (b"", False)):
             self.game.hear(frame(around=around))
-            self.assertIs(self.game.snapshot()["now"]["breathable"], breathable)
+            now = self.game.snapshot()["now"]
+            self.assertIs(now["breathable"], breathable)
+            self.assertEqual([a["what"] for a in now["alerts"]], ["air"] if breathable is False else [])
 
     def test_a_contract_is_sent_once_for_each_revision(self):
         title = lambda: (self.game.snapshot()["now"]["contract"] or {}).get("title")
