@@ -532,6 +532,41 @@ class Live(unittest.TestCase):
             self.game.forget()
             self.assertIsNone(self.game.snapshot()["session"])
 
+    def test_a_loaded_route(self):
+        data = market(price(1, "a", buy=10, stock=500, seen=2e9), price(1, "b", sell=15, seen=2e9))
+        spot = lambda uid, name, orbit: {"id": uid, "name": name, "short": "", "system": "Stanton", "around": [], "orbit": orbit, "has": []}
+        data["guide"] = [spot("s1", "Here", 1), spot("s2", "There", 2)]
+        data["terminals"]["a"]["spot"], data["terminals"]["b"]["spot"] = "s1", "s2"
+        n = [0]
+
+        def play(balance, place):
+            n[0] += 1
+            self.game.hear(frame(n[0], balance=balance, path=("Stanton System", "Stanton", place)))
+            r = service.live_state(False)["route"]
+            return r and (r["stage"], r["here"], r["distance"], r["spent"], r["got"])
+
+        with mock.patch.object(trade, "_data", data):
+            pick = {"goods": 1, "from": "a", "to": "b", "scu": 100}
+            self.assertIsNone(play(5000, "Here"))
+            for bad in ({}, {**pick, "goods": 2}, {**pick, "to": "a"}, {**pick, "scu": 0}, {**pick, "scu": "9"}, {"stage": 1}):
+                with self.assertRaises(service.Problem, msg=bad):
+                    service.change_live("route", bad)
+            service.change_live("route", pick)
+            self.assertEqual(play(5000, "There"), (0, False, 60.0, 0, 0))
+            self.assertEqual(play(4900, "Here"), (0, True, 0, 100, 0), "a small purchase isn't the cargo")
+            self.assertEqual(play(4000, "Here"), (1, False, 60.0, 1000, 0))
+            self.assertEqual(play(5500, "Here")[0], 1, "money from elsewhere isn't the sale")
+            self.assertEqual(play(7000, "There"), (2, True, 0, 1000, 1500))
+            self.assertNotIn("path", self.game.money()["changes"][0])
+            service.change_live("route", {"stage": 0})
+            with mock.patch.object(service.time, "time", return_value=4e9):
+                service.change_live("route", {"stage": 0})
+            self.assertEqual(play(7000, "Here"), (0, True, 0, 0, 0), "starting over forgets the last run")
+            service.change_live("route", {"stage": 1})
+            self.assertEqual(play(7000, "Here")[0], 1)
+            service.change_live("route", {"clear": True})
+            self.assertIsNone(play(7000, "Here"))
+
     def test_breathable_air(self):
         for around, breathable in ((None, None), (pb((3, True)), True), (pb((1, -60.0)), False), (b"", False)):
             self.game.hear(frame(around=around))
@@ -616,7 +651,7 @@ class Live(unittest.TestCase):
         self.assertEqual(self.ask(here, "/api/live/settings", {"passphrase": "x"}, **{"X-SCHIT": "0"})[0], 404)
         for path in ("/api/live", "/api/live/nearby"):
             self.assertEqual(self.ask(tablet, path)[0], 401)
-        for path in ("/api/live/settings", "/api/live/pause", "/api/live/code", "/api/live/forget", "/api/live/off", "/api/sync"):
+        for path in ("/api/live/settings", "/api/live/route", "/api/live/pause", "/api/live/code", "/api/live/forget", "/api/live/off", "/api/sync"):
             self.assertEqual(self.ask(tablet, path, {})[0], 403, path)
         self.assertEqual(self.ask(tablet, "/api/live/pair", {"code": ""})[0], 400)
         code = self.ask(here, "/api/live/code", {})[1]["code"]
@@ -824,6 +859,17 @@ class Service(unittest.TestCase):
         self.assertEqual(self.ok("/api/missions?all=1")["total"], 3)
         self.assertEqual(self.ok("/api/missions?q=omnisky")["total"], 2, "missions are found by the blueprint they award")
         self.assertEqual(self.ok("/api/missions?system=Nyx")["total"], 0)
+        self.assertEqual([self.ok(f"/api/missions?alone={a}")["total"] for a in ("0", "1", "2", "unclear")], [2, 0, 0, 0])
+        self.assertEqual({(m["advice"]["solo"], m["varies"]) for m in self.ok("/api/missions")["items"]}, {("Solo", False)})
+
+    def test_the_hardest_version_counts(self):
+        easy, hard = ('{"danger": "%s", "ships": [0, 0], "people": 0, "type": "", "fight": true}' % d for d in ("Low", "Extreme"))
+        none = easy.replace("Low", "")
+        for versions, said in (((easy, hard), "2 1"), ((easy, none), "0 0"), ((none,), "-1 0"), ((None,), None)):
+            row = service.Hardest()
+            for v in versions:
+                row.step(v, "")
+            self.assertEqual(row.finalize(), said)
 
     def test_search(self):
         kinds = lambda q: [g["kind"] for g in self.ok(f"/api/search?q={q}")["groups"]]

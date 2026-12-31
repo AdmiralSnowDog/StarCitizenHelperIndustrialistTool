@@ -6,10 +6,12 @@
 """
 
 import argparse
+import functools
 import json
 import os
 import re
 import threading
+import time
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -30,7 +32,7 @@ HALO = json.loads((HERE / "halo.json").read_text())
 BANDS = {b["band"]: b for b in HALO["aaron_halo"]["bands"]}
 PAGE = 50
 FILES = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"), "/maps.js": ("maps.js", "text/javascript"),
-         "/live.js": ("live.js", "text/javascript"), "/instruments.js": ("instruments.js", "text/javascript"), "/money.js": ("money.js", "text/javascript"), "/lookup.js": ("lookup.js", "text/javascript"), "/rocks.js": ("rocks.js", "text/javascript"), "/theme.js": ("theme.js", "text/javascript"), "/style.css": ("style.css", "text/css"), "/icon.svg": ("icon.svg", "image/svg+xml"),
+         "/live.js": ("live.js", "text/javascript"), "/instruments.js": ("instruments.js", "text/javascript"), "/money.js": ("money.js", "text/javascript"), "/lookup.js": ("lookup.js", "text/javascript"), "/objective.js": ("objective.js", "text/javascript"), "/rocks.js": ("rocks.js", "text/javascript"), "/theme.js": ("theme.js", "text/javascript"), "/style.css": ("style.css", "text/css"), "/icon.svg": ("icon.svg", "image/svg+xml"),
          **{f"/logo-{n}.png": (f"logo-{n}.png", "image/png") for n in ("default", "origin", "rsi", "anvil", "robotech", "genesis", "akira", "bebop", "silentrunning", "bladerunner", "battlebeyond")}}
 
 
@@ -162,8 +164,35 @@ def advice(db, ids):
             for r in rows(db, f"SELECT m.id, m.description, f.data FROM facts f JOIN mission m ON m.id = f.mission WHERE m.id IN ({marks})", ids)}
 
 
+@functools.lru_cache(4096)
+def level(data, text):
+    return advise.solo(json.loads(data), text)[0]
+
+
+class Hardest:
+    """For SQL: a row of the mission list can stand for several versions. Gives the hardest one's level and whether they differ, such as "2 1"."""
+
+    def __init__(self):
+        self.seen, self.any = set(), False
+
+    def step(self, data, text):
+        if data:
+            self.any = True
+            self.seen.add(level(data, text))
+
+    def finalize(self):
+        known = self.seen - {None}
+        return f"{max(known, default=-1)} {int(len(known) > 1)}" if self.any else None
+
+
 def missions(db, q):
-    where, args = ["1"], []
+    where, args, having = ["1"], [], ""
+    db.create_aggregate("hardest", 2, Hardest)
+    facts = "(SELECT data FROM facts WHERE mission = mission.id)" if db.execute("SELECT 1 FROM sqlite_master WHERE name = 'facts'").fetchone() else "NULL"
+    if q.get("alone"):
+        if q["alone"] not in ("0", "1", "2", "unclear"):
+            raise Problem(400, "Pick an answer from the list.")
+        having = " HAVING alone LIKE ?"
     if match(q.get("q")):
         # Match the contract itself, or a blueprint it can award.
         where.append("""(id IN (SELECT id FROM search WHERE search MATCH ? AND kind = 'mission') OR id IN
@@ -177,10 +206,17 @@ def missions(db, q):
         args.append(q["scope"])
     if q.get("all") != "1":
         where.append("released")
-    return paged(db, """SELECT min(id) AS id, title, faction, scope, systems, legal, released, count(*) AS variants,
+    if having:
+        args.append(f"{'-1' if q['alone'] == 'unclear' else q['alone']} %")
+    found = paged(db, f"""SELECT min(id) AS id, title, faction, scope, systems, legal, released, count(*) AS variants, hardest({facts}, description) AS alone,
         group_concat(DISTINCT min_rank) AS ranks, (SELECT count(*) FROM reward WHERE mission = min(mission.id)) AS blueprints""",
-                 f"FROM mission WHERE {' AND '.join(where)} GROUP BY title, faction, systems, released", args,
-                 "title COLLATE NOCASE, faction", number(q, "page", 0))
+                 f"FROM mission WHERE {' AND '.join(where)} GROUP BY title, faction, systems, released{having}", args,
+                  "title COLLATE NOCASE, faction", number(q, "page", 0))
+    for m in found["items"]:
+        hard, varies = map(int, (m["alone"] or "-1 0").split())
+        m["advice"] = m.pop("alone") and {"level": None if hard < 0 else hard, "solo": "Not clear" if hard < 0 else advise.LEVELS[hard]}
+        m["varies"] = bool(varies)
+    return found
 
 
 def mission(db, uid):
@@ -353,8 +389,33 @@ def trade_routes(q):
 
 
 def live_state(tablet):
-    saved = live.settings()
-    return {**live.GAME.snapshot(), "tablet": tablet, **({} if tablet else {"address": saved["address"], "ready": bool(saved["passphrase"]), "tablets": len(saved["tablets"])})}
+    saved, said = live.settings(), live.GAME.snapshot()
+    return {**said, "route": loaded_route(saved.get("route"), said["now"]), "tablet": tablet, **({} if tablet else {"address": saved["address"], "ready": bool(saved["passphrase"]), "tablets": len(saved["tablets"])})}
+
+
+def loaded_route(route, now):
+    data = trade.load()
+    if not route or not data:
+        return None
+    since, stage = live.GAME.reached
+    found = nearby.progress(data, route, now["where"] if now else [], live.GAME.moves(), stage if since == route["loaded"] else 0)
+    live.GAME.reached = route["loaded"], found["stage"]
+    return found
+
+
+def change_route(sent):
+    route = live.settings().get("route")
+    if sent.get("clear"):
+        return live.save(route=None)
+    if "stage" in sent:
+        if not route or sent["stage"] not in (0, 1, 2):
+            raise Problem(400, "Load a trade route first.")
+        # Going back to the start also forgets what was paid before.
+        return live.save(route={**route, "marked": sent["stage"], **({} if sent["stage"] else {"loaded": round(time.time() * 1000)})})
+    route = nearby.load(prices(), sent)
+    if not route:
+        raise Problem(400, "That route isn't on offer any more.")
+    live.save(route={**route, "loaded": round(time.time() * 1000), "marked": 0})
 
 
 def live_nearby(picked=None):
@@ -402,6 +463,8 @@ def change_live(what, sent):
         live.GAME.restart()
     elif what == "pause":
         live.GAME.pause(sent.get("off") is True)
+    elif what == "route":
+        change_route(sent)
     elif what == "code":
         return live.new_code()
     elif what == "forget":

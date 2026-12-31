@@ -31,7 +31,7 @@ python3 -m unittest discover tests  # tests; they never touch the network
   supplied by the owner (`web/logo-*.png`). The Outland patch
   is redrawn from the screen, at the owner's request. Drake and light mode use our dragon. Draw originals for the rest unless the owner supplies a logo.
 - `web/app.js` pages, `web/maps.js` maps, `web/live.js` the Live page and `web/instruments.js` its drawn dials (our own drawings only),
-  `web/money.js` its balance graph, `web/rocks.js` its rock finder and `web/lookup.js` its ship and player lookup. A player's handle is only ever typed by hand and
+  `web/money.js` its balance graph, `web/rocks.js` its rock finder and `web/lookup.js` its ship and player lookup, `web/objective.js` the trade route loaded into it (only the pick is saved; progress comes from telemetry, so it stays in memory). A player's handle is only ever typed by hand and
   opened on RSI's site in a new tab: never fetch, match or keep anything about other players. API text goes into the page as text only, never as HTML.
 
 RSI's [fan rules](https://support.robertsspaceindustries.com/hc/en-us/articles/360006895793-Star-Citizen-Fankit-and-Fandom-FAQ) require the

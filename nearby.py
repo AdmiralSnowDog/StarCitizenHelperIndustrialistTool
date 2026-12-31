@@ -79,6 +79,36 @@ def nearest(data, here):
     return found
 
 
+def load(data, sent):
+    """A route picked on the Trade page, with today's prices from our own list rather than the page's word. None if it no longer exists."""
+    price = lambda at, side: next((p for p in data["prices"] if p["at"] == at and p["goods"] == sent.get("goods") and p[side]), None)
+    a, b, scu = price(sent.get("from"), "buy"), price(sent.get("to"), "sell"), sent.get("scu")
+    if not a or not b or a["at"] not in data["terminals"] or b["at"] not in data["terminals"] or type(scu) is not int or not 0 < scu <= 100000:
+        return None
+    return {"name": a["name"], "from": trade.place(data, a["at"]), "to": trade.place(data, b["at"]), "scu": scu, "buy": a["buy"], "sell": b["sell"], "cost": scu * a["buy"]}
+
+
+def progress(data, route, path, moves, reached):
+    """How far along a loaded route is: 0 to buy, 1 to sell, 2 done. The game doesn't show the hold, so it goes by big enough payments at the right place."""
+    def at(move, end):
+        if "spot" not in move:
+            here = locate(data, move["path"])
+            move["spot"] = here and here["place"] and here["place"]["id"]
+        return move["spot"] is not None and move["spot"] == route[end]["spot"]
+    since = [m for m in moves if m["at"] >= route["loaded"]]
+    spent = -sum(m["amount"] for m in since if m["amount"] < 0 and at(m, "from"))
+    got = sum(m["amount"] for m in since if m["amount"] > 0 and at(m, "to"))
+    stage = max(route["marked"], reached)
+    if stage < 1 and spent >= route["cost"] / 2:
+        stage = 1
+    if stage == 1 and got >= route["scu"] * route["sell"] / 2:
+        stage = 2
+    here, goal = locate(data, path), route["from" if stage < 1 else "to"]
+    orbit = data["terminals"].get(goal["id"], {}).get("orbit")
+    return {**{k: route[k] for k in ("name", "from", "to", "scu", "buy", "sell", "cost")}, "stage": stage, "spent": spent, "got": got,
+            "here": bool(here and here["place"] and here["place"]["id"] == goal["spot"]), "distance": trade.gap(data, here["orbit"], orbit) if here and here["orbit"] and orbit else None}
+
+
 def sellers(data, here):
     """Trade terminals to load up at: right here, or failing that around the same body."""
     if not here:

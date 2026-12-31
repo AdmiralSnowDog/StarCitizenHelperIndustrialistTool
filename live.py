@@ -216,6 +216,7 @@ class Game:
     def forget(self):
         self.now, self.heard, self.contract, self.revision, self.flown, self.sequence = None, 0, None, None, None, None
         self.session = None
+        self.reached = (None, 0)  # how far along the loaded trade route is, by when it was loaded
 
     def count(self, now, at):
         """Every move of the balance this session, and how long was spent playing. Only ever in memory."""
@@ -229,7 +230,7 @@ class Game:
         amount = now["balance"] - s["balance"]
         if amount:
             s["earned" if amount > 0 else "spent"] += abs(amount)
-            s["changes"].append({"at": round(time.time() * 1000), "amount": amount, "balance": now["balance"], "where": now["where"][-1] if now["where"] else None})
+            s["changes"].append({"at": round(time.time() * 1000), "amount": amount, "balance": now["balance"], "where": now["where"][-1] if now["where"] else None, "path": now["where"]})
             if len(s["changes"]) > CHANGES:
                 s["changes"].pop(0)
                 s["trimmed"] = True
@@ -245,7 +246,12 @@ class Game:
     def money(self):
         with self.lock:
             s = self.session
-            return s and {**{k: s[k] for k in ("began", "start", "earned", "spent", "trimmed")}, "changes": list(s["changes"])}
+            return s and {**{k: s[k] for k in ("began", "start", "earned", "spent", "trimmed")}, "changes": [{k: c[k] for k in ("at", "amount", "balance", "where")} for c in s["changes"]]}
+
+    def moves(self):
+        """The balance changes themselves, with the whole path to where each happened."""
+        with self.lock:
+            return list(self.session["changes"]) if self.session else []
 
     def hear(self, data):
         frame = read(data, FRAME)

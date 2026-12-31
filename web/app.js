@@ -1,3 +1,4 @@
+import { loader } from "/objective.js";
 import { showLive } from "/live.js";
 import { showMaps } from "/maps.js";
 
@@ -25,6 +26,14 @@ export async function api(path, params) {
   if (!r.ok) throw new Error(data.error);
   return data;
 }
+
+/* Changes something on the server. Only the computer SCHIT runs on may. */
+export const send = async (path, body) => {
+  const r = await fetch(`/api/live/${path}`, { method: "POST", headers: { "X-SCHIT": "1", "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+  const data = await r.json().catch(() => ({ error: "The server sent something unreadable." }));
+  if (!r.ok) throw new Error(data.error);
+  return data;
+};
 
 export const num = (n) => Number(n).toLocaleString("en-US");
 const pct = (n) => (n == null ? "Unknown" : `${+Number(n).toFixed(1)}%`);
@@ -177,12 +186,13 @@ const effect = (x) => (x == null ? "?" : `${x >= 1 ? "+" : "−"}${+Math.abs((x 
 async function missions(args) {
   const data = await api("missions", args);
   return h("div", {}, h("h1", {}, "Missions that award blueprints"),
-    filters("missions", args, [["q", "Mission, giver or blueprint"], ["system", "System", any(["Stanton", "Pyro", "Nyx"])], ["scope", "Kind", any(info?.scopes)], ["all", "Include missions not in the game now", "check"]]),
+    filters("missions", args, [["q", "Mission, giver or blueprint"], ["system", "System", any(["Stanton", "Pyro", "Nyx"])], ["scope", "Kind", any(info?.scopes)], ["alone", "Alone?", [["", "Any"], ["0", "Solo"], ["1", "Solo if experienced"], ["2", "Bring a group"], ["unclear", "Not clear"]]], ["all", "Include missions not in the game now", "check"]]),
     h("p", { class: "soft" }, plural(data.total, "mission")),
     data.items.length > 0 && table([
       ["Mission", (m) => link("mission", m.id, m.title)], ["For", (m) => m.faction || "Unknown"], ["Kind", (m) => m.scope || "Unknown"],
-      ["System", (m) => m.systems || "Not stated"], ["Starting rank", ranks], ["Law", legal], ["Blueprints", (m) => num(m.blueprints), 1],
-    ], data.items), pager("missions", args, data));
+      ["System", (m) => m.systems || "Not stated"], ["Starting rank", ranks], ["Alone?", alone], ["Law", legal], ["Blueprints", (m) => num(m.blueprints), 1],
+    ], data.items), pager("missions", args, data),
+    h("p", { class: "small soft" }, "“Alone?” is SCHIT's estimate, for the hardest version of each mission. Open one for the reasons."));
 }
 
 async function mission(id) {
@@ -277,7 +287,7 @@ async function trade({ system, ...args }) {
       t.speed_known ? ". " : " and a typical quantum drive. ", t.total > t.items.length ? `The best ${t.items.length} of ${plural(t.total, "route")}.` : `${plural(t.total, "route")}.`),
     t.error && h("p", { class: "warn" }, `The last price update failed, so these are from ${new Date(t.priced * 1000).toLocaleString()}.`),
     t.items.length > 0 ? table([
-      ["Cargo", (r) => (r.illegal ? h("span", {}, r.goods, h("span", { class: "warn small under" }, "Illegal")) : r.goods)], ["Buy at", (r) => stop(r.from)], ["Sell at", (r) => stop(r.to)],
+      ["Cargo", (r) => h("span", {}, r.goods, r.illegal && h("span", { class: "warn small under" }, "Illegal"), loader(r))], ["Buy at", (r) => stop(r.from)], ["Sell at", (r) => stop(r.to)],
       ["Load", (r) => h("span", {}, `${num(r.scu)} SCU`, h("span", { class: "soft small under" }, why[r.limit])), 1], ["Cost", (r) => num(r.cost), 1],
       ["Profit per run", (r) => h("strong", {}, num(r.profit)), 1], ["Profit per hour", (r) => (r.hour == null ? "Unknown" : num(r.hour)), 1],
       ["Distance", (r) => (r.distance == null ? "Unknown" : r.distance ? `${num(r.distance)} Gm` : "Same area"), 1],

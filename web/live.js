@@ -1,17 +1,11 @@
-import { h, api, num, table, link, time, plural } from "/app.js";
+import { h, api, send, num, table, link, time, plural } from "/app.js";
 import { instruments } from "/instruments.js";
 import { change, money } from "/money.js";
 import { lookup } from "/lookup.js";
+import { loader, objective } from "/objective.js";
 import { rocks } from "/rocks.js";
 
 /* The page asks for the game's state once a second, or four times while you sit in a ship so its dials move smoothly, and for advice only when something it depends on has changed. */
-
-const send = async (path, body) => {
-  const r = await fetch(`/api/live/${path}`, { method: "POST", headers: { "X-SCHIT": "1", "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
-  const data = await r.json().catch(() => ({ error: "The server sent something unreadable." }));
-  if (!r.ok) throw new Error(data.error);
-  return data;
-};
 
 function form(fields, button, done) {
   const note = h("p", { class: "warn", role: "alert" });
@@ -64,7 +58,7 @@ function trades(t) {
   const spot = (p) => (p.spot ? link("location", p.spot, p.name) : p.name);
   return [
       t.items.length ? [h("p", { class: "soft" }, `In a ${t.ship.name} (${num(t.ship.scu)} SCU) with your whole balance, loading up ${t.scope === "here" ? "right here" : "nearby"}. Legal goods only.`),
-        table([["Cargo", (r) => r.goods], ["Buy at", (r) => spot(r.from)], ["Sell at", (r) => spot(r.to)], ["Load", (r) => `${num(r.scu)} SCU`, 1], ["Cost", (r) => num(r.cost), 1],
+        table([["Cargo", (r) => h("span", {}, r.goods, loader(r))], ["Buy at", (r) => spot(r.from)], ["Sell at", (r) => spot(r.to)], ["Load", (r) => `${num(r.scu)} SCU`, 1], ["Cost", (r) => num(r.cost), 1],
           ["Profit per run", (r) => num(r.profit), 1], ["Per hour, about", (r) => h("strong", {}, num(r.hour)), 1]], t.items),
         h("p", { class: "small soft" }, "It can't see what is already in your hold. ", h("a", { href: `#/trade?ship=${t.ship.id}&budget=${t.budget}` }, "Open the full Trade page"))] :
         h("p", {}, !t.ship ? "Pick a ship to see its routes, or sit in one and it's used by itself." : !t.scope ? "There's no trade terminal around here." : "Nothing here turns a profit with your balance and ship."),
@@ -93,13 +87,13 @@ export async function showLive() {
     }
     routes.replaceChildren(...trades(a.trade).flat(9).filter(Boolean));
   };
-  const dials = instruments(), purse = money(), stones = rocks(), finder = lookup();
+  const dials = instruments(), purse = money(), stones = rocks(), finder = lookup(), run = objective(() => tick());
   const power = h("button", { type: "button", class: "power", role: "switch", hidden: true, onclick: async () => {
     power.disabled = true;
     try { await send("pause", { off: power.getAttribute("aria-checked") === "true" }); await tick(); } catch (e) { line.textContent = e.message; }
     power.disabled = false;
   } }, "Telemetry");
-  const page = h("div", {}, h("h1", {}, "Live"), h("div", { class: "link" }, line, power), alarm, top, dials.el, stones.el, market, finder.el, purse.el, bottom, setup);
+  const page = h("div", {}, h("h1", {}, "Live"), h("div", { class: "link" }, line, power), alarm, top, run.el, dials.el, stones.el, market, finder.el, purse.el, bottom, setup);
   let key = "", seated = false, asked = 0, setupFor = "", refuel = null;
   const warn = (now) => { dials.set(now); redraw(alarm, now && [now.alerts, refuel], warnings(now?.alerts || [], refuel)); };
 
@@ -107,7 +101,7 @@ export async function showLive() {
     let s;
     try { s = await api("live"); } catch (e) {
       const unpaired = e.message.includes("paired");
-      power.hidden = true;
+      power.hidden = true; run.set(null);
       top.replaceChildren(); bottom.replaceChildren(); showTrades(null); purse.set(null); stones.set(null); key = ""; refuel = null; warn(null);
       line.textContent = unpaired ? "This device isn't paired yet. On the computer SCHIT runs on, open Live and press “Show a code”." : e.message;
       if (unpaired && setupFor !== "pair") {
@@ -125,6 +119,7 @@ export async function showLive() {
     line.textContent = playing ? "Connected to the game" : s.problem || words[s.status];
     seated = Boolean(playing && s.now.ship);
     warn(playing ? s.now : null);
+    run.set(s.route, playing ? s.now.balance : 0, s.tablet);
     finder.set((playing && (s.now.ship?.name || s.flown)) || "");
     top.replaceChildren(...(playing ? state(s).flat(9).filter(Boolean) : []));
     const next = playing ? JSON.stringify([s.now.where, s.now.seat, s.now.ship?.flies, s.flown, s.now.balance, s.now.contract?.id, s.now.contract?.title, picked(), s.session?.began, s.session?.earned, s.session?.spent]) : "";

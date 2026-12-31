@@ -245,7 +245,7 @@ def best(data, scu, speed, spool, budget=None, start=None, system=None, legal=Fa
                 continue
             gap, profit = distance(data, a["at"], b["at"]), units * (b["sell"] - a["buy"])
             trip = None if gap is None else minutes + 2 * ((gap * 1e9 / speed + spool) / 60 if gap else 0)
-            row = {"goods": a["name"], "illegal": a["goods"] in illegal, "from": {**place(data, a["at"]), "price": a["buy"]},
+            row = {"goods": a["name"], "goods_id": a["goods"], "illegal": a["goods"] in illegal, "from": {**place(data, a["at"]), "price": a["buy"]},
                    "to": {**place(data, b["at"]), "price": b["sell"]}, "scu": units, "limit": limit, "demand_known": bool(b["demand"]),
                    "cost": units * a["buy"], "profit": profit, "distance": gap, "minutes": trip,
                    "hour": None if trip is None else round(profit * 60 / trip), "seen": min(a["seen"], b["seen"])}
@@ -258,7 +258,7 @@ def best(data, scu, speed, spool, budget=None, start=None, system=None, legal=Fa
 
 def place(data, uid):
     t = data["terminals"][uid]
-    return {"name": t["name"], "near": t["near"], "system": t["system"], "spot": t.get("spot")}
+    return {"id": uid, "name": t["name"], "near": t["near"], "system": t["system"], "spot": t.get("spot")}
 
 
 def usual_speed(data):

@@ -25,13 +25,13 @@ Without Docker: `python3 service.py` (Python 3.9 or newer). Only the Live page n
 
 - **Search** across blueprints, ores, mining places and missions.
 - **Blueprints**: ingredients, craft time, best mining places for each ingredient, missions that award it, and drop chances.
-- **Missions**: who gives them, rank needed, and every blueprint they can award.
+- **Missions**: who gives them, rank needed, every blueprint they can award, and an estimate of whether you can do it alone and what ship to bring.
 - **Ores**: where each one is, its share of rocks there, and its scan signature.
 - **Refinery**: what a load of ore yields and earns at every refinery and with every method, with fees and times where they have been measured
   or you type in a quote. It also suggests a method for your load, and how to set the job up.
 - **Locations**: search by service ("refinery", "ground vehicles") or by place, moon or shop, and see what each location has. Filter by
   major stations, planets and moons, or Lagrange points.
-- **Trade**: the most profitable cargo runs for your ship, cargo space and budget, per run and per hour. Buy and sell anywhere, in one solar system, around one planet, or at one place, and only at cities, Lagrange stations, other stations or surfaces, in lawful or lawless space.
+- **Trade**: the most profitable cargo runs for your ship, cargo space and budget, per run and per hour. Buy and sell anywhere, in one solar system, around one planet, or at one place, and only at cities, Lagrange stations, other stations or surfaces, in lawful or lawless space. Load a route into the Live page and it follows you from buying to selling.
 - **Live**: your own game as you play. Where you are, your balance and tracked contract, drawn dials for your ship (hull, each shield,
   G-force, heading, height, fuel, boost, weapons,
   countermeasures and warning lamps) and your health, with the nearest services, the best
