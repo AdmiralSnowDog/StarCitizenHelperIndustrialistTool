@@ -35,9 +35,6 @@ function state(s) {
   ];
 }
 
-/* Whether you're in an armistice zone. Said only when the game names where you are: it leaves out a "no", which would look the same as not knowing. */
-const truce = (on) => (on == null ? [] : [h("p", { class: "truce", "data-on": String(on) }, h("strong", {}, on ? "Armistice zone" : "No armistice"), on ? "Weapons are blocked here" : "Weapons are not blocked here")]);
-
 const warnings = (list, refuel) => (list.length ? [h("ul", { class: "alerts" }, list.map((a) => h("li", { class: a.urgent && "urgent" }, h("strong", {}, a.urgent ? "Urgent: " : "Warning: "), a.text,
   ["quantum", "hydrogen"].includes(a.what) && refuel && (refuel.here ? [". You can refuel here, at ", link("location", refuel.id, refuel.name)] : [". Nearest refuel: ", link("location", refuel.id, refuel.name)]))))] : []);
 
@@ -105,10 +102,9 @@ export async function showLive() {
     try { await send("commands", { on: commands.getAttribute("aria-checked") !== "true" }); await tick(); } catch (e) { line.textContent = e.message; }
     commands.disabled = false;
   } }, "Enable Send Commands");
-  const zone = h("div", { role: "status" });
-  const page = h("div", {}, h("h1", {}, "Live"), h("div", { class: "link" }, line, power, commands), zone, alarm, top, run.el, dials.el, stones.el, market, finder.el, purse.el, bottom, setup);
+  const page = h("div", {}, h("h1", {}, "Live"), h("div", { class: "link" }, line, power, commands), alarm, top, run.el, dials.el, stones.el, market, finder.el, purse.el, bottom, setup);
   let version = "", key = "", seated = false, can = false, stock = null, asked = 0, setupFor = "", refuel = null;
-  const warn = (now) => { dials.set(now, can, stock); const peace = now?.playing && now.where.length ? Boolean(now.armistice) : null; redraw(zone, [peace], () => truce(peace)); redraw(alarm, now && [now.alerts, refuel], () => warnings(now?.alerts || [], refuel)); };
+  const warn = (now) => { dials.set(now, can, stock); redraw(alarm, now && [now.alerts, refuel], () => warnings(now?.alerts || [], refuel)); };
 
   const tick = async () => {
     let s;

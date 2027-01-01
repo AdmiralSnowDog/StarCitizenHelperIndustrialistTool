@@ -412,7 +412,7 @@ export function instruments(press) {
   const hull = shields(), g = force(), rose = compass(), above = height(), hydrogen = ring("Hydrogen"), quantum = ring("Quantum fuel"), jump = drive(), boost = ring("Boost"), lights = lamps(), how = flying(press), guns = arsenal(), rack = missiles(), turret = battery(), aim = aiming(press);
   const extras = ["Body", "Outside", "Radiation", "Intoxication"].map(figure), power = powered(), small = fine(press, how.tell);
   const name = h("h2", {}), about = h("p", { class: "soft" });
-  const head = h("div", { class: "craft" }, name, about, how.el, aim.el), reads = h("div", { class: "tiles", role: "group", "aria-label": "Ship" }, [turret, hull, g, rose, above, hydrogen, quantum, boost, jump].map((d) => d.el)), you = h("div", { class: "tiles you", role: "group", "aria-label": "You" }, body.map(([, r]) => r.el), extras.map((f) => f.el));
+  const zone = h("span", { role: "status" }, h("strong", { class: "truce", hidden: true })), head = h("div", { class: "craft" }, name, about, zone, how.el, aim.el), reads = h("div", { class: "tiles", role: "group", "aria-label": "Ship" }, [turret, hull, g, rose, above, hydrogen, quantum, boost, jump].map((d) => d.el)), you = h("div", { class: "tiles you", role: "group", "aria-label": "You" }, body.map(([, r]) => r.el), extras.map((f) => f.el));
   const el = h("section", { hidden: true }, head, reads, power.el, small.el, you, guns.el, rack.el, lights.el);
   // In a turret only the guns, the hull and shields, power and your own condition matter.
   for (const part of [how, g, rose, above, hydrogen, quantum, boost, jump, small, rack]) part.el.classList.add("pilot");
@@ -433,7 +433,13 @@ export function instruments(press) {
     rack.set(now, stock);
     guns.set(gunner && now.weapons ? { ...now.weapons, guns: [] } : now.weapons); // a turret has these without a ship to fly
     const craft = now.ship;
-    head.hidden = !craft;
+    // Said only when the game names where you are: it leaves out a "no", which would look the same as not knowing.
+    const truce = now.where?.length ? Boolean(now.armistice) : null, sign = zone.firstChild, told = truce == null ? "" : truce ? "Armistice" : "Free fire";
+    sign.hidden = !told;
+    if (sign.textContent !== told) { sign.textContent = told; sign.dataset.on = String(truce); sign.title = truce ? "Armistice zone: weapons are blocked here" : "Not an armistice zone: weapons are not blocked here"; }
+    head.hidden = !craft && !told;
+    name.hidden = how.el.hidden = !craft;
+    if (!craft) about.hidden = true;
     reads.hidden = !craft && !gunner;
     hull.el.hidden = !craft;
     if (!craft) { lights.el.hidden = power.el.hidden = small.el.hidden = true; return; }
