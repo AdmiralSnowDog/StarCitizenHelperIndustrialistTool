@@ -17,21 +17,17 @@ function form(fields, button, done) {
 
 const fact = (name, value) => (value ? h("div", {}, h("dt", {}, name), h("dd", {}, value)) : null);
 
-const left = (n) => (n.contract?.ends ? Math.round((n.contract.ends - Date.now()) / 60000) * 60 : 0); // whole minutes, in seconds
+const left = (c) => (c.ends ? Math.round((c.ends - Date.now()) / 60000) * 60 : 0); // whole minutes, in seconds
 
 /* Everything `state` draws from. */
-const shown = (s) => { const n = s.now; return [n.where, !!n.ship, s.flown, n.balance, s.session?.gained, s.session?.hour, n.crime, n.breathable, n.contract, left(n)]; };
+const shown = (s) => { const n = s.now; return [n.where, !!n.ship, s.flown, n.balance, s.session?.gained, s.session?.hour, n.crime, n.breathable]; };
 
 function state(s) {
   const n = s.now, ship = n.ship, earned = s.session;
-  const ends = left(n);
   return [
     h("dl", { class: "facts" }, fact("Where", n.where.slice(-2).reverse().join(", ") || "Unknown"), fact("Ship", ship ? null : s.flown ? `On foot. Last flew ${s.flown}` : "On foot"),
       fact("Balance", `${num(n.balance)} aUEC`), fact("This session", earned && change(earned.gained)), fact("Per hour", earned?.hour != null ? change(earned.hour) : null), fact("CrimeStat", n.crime ? h("span", { class: "warn" }, num(n.crime)) : "None"),
       fact("Air", n.breathable == null ? null : n.breathable ? "Breathable" : h("span", { class: "warn" }, "Not breathable"))),
-    n.contract && n.contract.title && [h("h2", {}, "Your contract"), h("p", {}, h("strong", {}, n.contract.title), n.contract.giver && `, for ${n.contract.giver}`),
-      n.contract.objective && h("p", {}, n.contract.objective),
-      h("p", { class: "soft" }, n.contract.total > 0 && `${n.contract.done} of ${plural(n.contract.total, "objective")} done. `, ends > 0 && `${time(ends)} left.`)],
   ];
 }
 
@@ -44,13 +40,61 @@ function redraw(part, about, nodes) {
   if (part.shows !== now) { part.shows = now; part.replaceChildren(...nodes().flat(9).filter(Boolean)); }
 }
 
-/* What SCHIT's own game data adds to the contract you track. The game itself only sends its title, giver, objective and time left. */
-function aboutJob(c, tracking) {
-  if (!tracking) return [];
-  if (!c) return [h("p", { class: "small soft" }, "SCHIT's game data doesn't have this contract, so this is all there is to show.")];
+/* One block for each objective, filled when done. */
+const steps = (j) => j.total > 0 && h("span", { class: "steps", role: "img", "aria-label": `${j.done} of ${plural(j.total, "objective")} done` },
+  j.total <= 8 && Array.from({ length: j.total }, (_, i) => h("i", { class: i < j.done && "done" })), `${j.done}/${j.total}`);
+
+/* The missions you've tracked, the tracked one first. The game only sends that one, so the others are as they were when last tracked. */
+function board() {
+  const hint = h("p", { class: "small soft" }), list = h("div", {}), { el, extra } = fold("jobs", "Missions", list, hint), cards = new Map();
+  const note = h("p", { class: "warn", role: "alert" });
+  el.append(note);
+  el.hidden = true;
+  let about = {};
+  const card = () => {
+    const head = h("summary", {}), body = h("div", {});
+    return { head, body, el: h("details", { class: "mission" }, head, body), tracked: null };
+  };
+  const draw = (c, j, tablet) => {
+    const known = about[j.key], where = known && (known.place ? `${known.place.name}, ${known.place.system}` : known.about?.systems ? `${known.about.systems} system` : "Location not given");
+    const ends = left(j), ago = j.seen && Math.floor((Date.now() - j.seen) / 60000) * 60, over = !j.tracked && (j.over || j.total > 0 && j.done >= j.total);
+    if (c.tracked !== j.tracked) { c.tracked = j.tracked; c.el.classList.toggle("tracked", j.tracked); }
+    redraw(c.head, [j.title, j.tracked, j.objective, j.done, j.total, ends, ago, where, over], () => [
+      h("span", { class: "row" }, h("strong", {}, j.title), j.tracked && h("span", { class: "tag" }, "Tracked"), h("span", { class: "gap" }), steps(j),
+        ends > 0 && h("span", { class: "small" }, `${time(ends)} left`), !j.tracked && h("span", { class: "small soft" }, ago ? `Seen ${time(ago)} ago` : "Seen just now")),
+      h("span", { class: "row small" }, where && h("span", { class: "pin" }, where), over ? h("span", { class: "good" }, "Probably finished") : h("span", { class: "soft" }, j.objective || "No objective shown"))]);
+    redraw(c.body, [j.giver, j.tracked, tablet, known], () => [aboutJob(known, j.giver),
+      !j.tracked && !tablet && h("p", {}, h("button", { type: "button", onclick: async () => { note.textContent = ""; try { await send("drop", { key: j.key }); c.el.remove(); cards.delete(j.key); } catch (e) { note.textContent = e.message; } } }, "Remove from list"))]);
+  };
+  return {
+    el,
+    set(jobs, tablet) {
+      el.hidden = !jobs;
+      if (!jobs) return;
+      for (const [key, c] of cards) if (!jobs.some((j) => j.key === key)) { c.el.remove(); cards.delete(key); }
+      jobs.forEach((j, i) => {
+        if (!cards.has(j.key)) cards.set(j.key, card());
+        const c = cards.get(j.key);
+        draw(c, j, tablet);
+        if (list.children[i] !== c.el) list.insertBefore(c.el, list.children[i] || null);
+      });
+      const now = jobs.find((j) => j.tracked), says = jobs.length ? `${num(jobs.length)}${now ? `, tracking ${now.title}` : ", none tracked"}` : "";
+      if (extra.textContent !== says) extra.textContent = says;
+      const tip = jobs.some((j) => !j.tracked) ? "Only the tracked mission is live. The others show what was last seen, so remove them when they're over." : "The game only shares the mission you're tracking. Track another in your mobiGlas to add it here.";
+      if (hint.textContent !== tip) hint.textContent = tip;
+    },
+    know(more) { about = more; },
+  };
+}
+
+/* What SCHIT's own game data adds to a contract. The game itself only sends its title, giver, objective and time left. */
+function aboutJob(known, giver) {
+  if (!known) return [];
+  const c = known.about, by = fact("For", giver), at = fact("Where", known.place && link("location", known.place.spot, known.place.name));
+  if (!c) return [h("dl", { class: "facts" }, by, at), h("p", { class: "small soft" }, "SCHIT's game data doesn't have this contract, so this is all there is to show.")];
   const tip = c.advice, fall = (name, title, ...body) => h("details", {}, h("summary", {}, title), ...body);
   return [
-    h("dl", { class: "facts" }, fact("System", c.systems), fact("Pay", !c.pay ? "Not listed" : `${c.pay[0] === c.pay[1] ? num(c.pay[0]) : `${num(c.pay[0])} to ${num(c.pay[1])}`} aUEC`),
+    h("dl", { class: "facts" }, by, at, fact("System", c.systems), fact("Pay", !c.pay ? "Not listed" : `${c.pay[0] === c.pay[1] ? num(c.pay[0]) : `${num(c.pay[0])} to ${num(c.pay[1])}`} aUEC`),
       fact("Rank needed", c.min_rank && (c.max_rank && c.max_rank !== c.min_rank ? `${c.min_rank} to ${c.max_rank}` : c.min_rank)), fact("Reputation", c.reputation && `+${num(c.reputation)}`),
       fact("Law", c.legal === 0 && h("span", { class: "warn" }, "Illegal")), fact("Shareable", c.shareable != null && (c.shareable ? "Yes" : "No")), fact("Alone?", tip && tip.solo), fact("Ship to bring", tip && tip.ship !== "Not clear" && tip.ship)),
     c.description && fall("briefing", "Briefing", h("p", { class: "story" }, c.description)),
@@ -89,7 +133,7 @@ const remember = (id) => { chosen = id; try { localStorage.setItem("schit-live-s
 const words = { waiting: "Waiting for the game", refused: "The game refused the connection", connected: "In the menus", off: "Not set up yet", paused: "Telemetry is off. SCHIT isn't reading anything from your game." };
 
 export async function showLive() {
-  const top = h("div", {}), job = h("div", { class: "job" }), bottom = h("div", {}), line = h("p", { role: "status" }), setup = h("div", {}), alarm = h("div", { role: "status" });
+  const top = h("div", {}), jobs = board(), bottom = h("div", {}), line = h("p", { role: "status" }), setup = h("div", {}), alarm = h("div", { role: "status" });
   // The ship list stays put while the rest is redrawn, or it would close as you choose.
   const ship = h("select", { onchange: () => { remember(ship.value); asked = 0; tick(); } }), routes = h("div", {});
   const market = fold("trades", "Best trades from here", h("div", { class: "filters" }, h("label", {}, "Ship", ship)), routes).el;
@@ -115,7 +159,7 @@ export async function showLive() {
     try { await send("commands", { on: commands.getAttribute("aria-checked") !== "true" }); await tick(); } catch (e) { line.textContent = e.message; }
     commands.disabled = false;
   } }, "Enable Send Commands");
-  const page = h("div", {}, h("h1", {}, "Live"), h("div", { class: "link" }, line, power, commands), alarm, top, job, run.el, dials.el, stones.el, market, finder.el, purse.el, bottom, setup);
+  const page = h("div", {}, h("h1", {}, "Live"), h("div", { class: "link" }, line, power, commands), alarm, top, jobs.el, run.el, dials.el, stones.el, market, finder.el, purse.el, bottom, setup);
   let version = "", key = "", seated = false, can = false, stock = null, asked = 0, setupFor = "", refuel = null;
   const warn = (now) => { dials.set(now, can, stock); redraw(alarm, now && [now.alerts, refuel], () => warnings(now?.alerts || [], refuel)); };
 
@@ -124,7 +168,7 @@ export async function showLive() {
     try { s = await api("live", { ship: picked() }); } catch (e) {
       const unpaired = e.message.includes("paired");
       power.hidden = commands.hidden = true; can = false; run.set(null);
-      redraw(top, false, () => []); redraw(job, null, () => []); bottom.replaceChildren(); showTrades(null); purse.set(null); stones.set(null); key = ""; refuel = null; warn(null);
+      redraw(top, false, () => []); jobs.set(null); bottom.replaceChildren(); showTrades(null); purse.set(null); stones.set(null); key = ""; refuel = null; warn(null);
       line.textContent = unpaired ? "This device isn't paired yet. On the computer SCHIT runs on, open Live and press “Show a code”." : e.message;
       if (unpaired && setupFor !== "pair") {
         setupFor = "pair";
@@ -151,15 +195,15 @@ export async function showLive() {
     run.set(s.runs, playing ? s.now : null, s.tablet);
     finder.set((playing && (s.now.ship?.name || s.flown)) || "");
     redraw(top, playing && shown(s), () => (playing ? state(s) : []));
-    const next = playing ? JSON.stringify([s.now.where, s.now.seat, s.now.ship?.flies, s.flown, s.now.balance, s.now.contract?.id, s.now.contract?.title, picked(), s.session?.began, s.session?.earned, s.session?.spent]) : "";
+    jobs.set(playing ? s.jobs : null, s.tablet);
+    const next = playing ? JSON.stringify([s.now.where, s.now.seat, s.now.ship?.flies, s.flown, s.now.balance, s.jobs.map((j) => [j.key, j.objective]), picked(), s.session?.began, s.session?.earned, s.session?.spent]) : "";
     purse.pass();
-    if (!s.now?.contract?.title || s.now.contract.title !== job.about) redraw(job, null, () => []); // the last contract's details go at once
     if (!next) { bottom.replaceChildren(); showTrades(null); purse.set(null); stones.set(null); key = ""; refuel = null; }
     else if (next !== key && Date.now() - asked > 3000) {
       const mine = asked = Date.now();
       try { const a = await api("live/nearby", { ship: picked() });
         if (asked !== mine) return; // another ship was picked meanwhile
-        job.about = s.now.contract?.title; redraw(job, [a.contract, job.about], () => aboutJob(a.contract, job.about));
+        jobs.know(a.jobs); jobs.set(s.jobs, s.tablet);
         bottom.replaceChildren(...advice(a).flat(9).filter(Boolean)); showTrades(a); run.places(a.places); purse.set(a.money); stones.set(a.rocks); key = next; refuel = a.nearest?.find((n) => n.service === "refuel"); warn(s.now); } catch { /* the next tick tries again */ }
     }
     const want = s.tablet ? "none" : `${s.ready}${s.address}${s.tablets}`;

@@ -728,6 +728,70 @@ class Live(unittest.TestCase):
         self.game.hear(frame(4))
         self.assertIsNone(title())
 
+    def test_the_session_log(self):
+        now = [1000.0]
+        patch = mock.patch.object(live.time, "monotonic", side_effect=lambda: now[0])
+        patch.start()
+        self.addCleanup(patch.stop)
+        n = [0]
+
+        def hear(title=None, done=0, total=2, text="Go", wait=1, raw=None, **kw):
+            n[0] += 1
+            now[0] += wait
+            self.game.hear(frame(n[0], contract=raw or (title and pb((1, n[0]), (2, pb((2, title), (4, pb((1, text))), (5, done), (6, total))))), **kw))
+            return [e["text"] for e in self.game.log()["events"]][::-1]
+
+        self.assertEqual(hear("Haul"), ["Session started with 5,000 aUEC", "Aboard RSI Hauler", "Tracking: Haul"])
+        seen = len(hear("Haul", text="Go"))
+        self.assertEqual(hear("Haul", 1, text="Drop 1/5")[seen:], ["1 of 2 objectives done: Haul", "New objective: Drop 1/5"])
+        self.assertEqual(hear("Haul", 1, text="Drop 2/5")[seen + 2:], [], "a count going up isn't news")
+        self.assertEqual(hear(raw=pb((1, 999)))[seen + 2:], [], "its details are on the way")
+        self.assertEqual(hear("Haul", 0)[seen + 2:], ["Started over: Haul", "Tracking: Haul"])
+        self.assertEqual([t for t in hear("Haul", 0, balance=6000, wait=29)[seen + 2:] if not t.startswith("At ")], ["Probably finished: Haul", "Tracking: Haul", "Received"])
+        log = self.game.log()["events"]
+        self.assertEqual([(e["amount"], e["balance"]) for e in log if e["kind"] == "money"], [(1000, 6000)])
+        self.assertEqual([e["text"] for e in log if e.get("finished")], ["Probably finished: Haul"])
+        seen = len(hear("Haul", 0, balance=6000, wait=60))
+        self.assertEqual(hear("Other", balance=6000)[seen:], ["No longer tracking: Haul", "Tracking: Other"], "one payment counts once")
+        self.assertEqual(hear("Other", balance=5000, crime=2)[seen + 2:], ["Spent", "CrimeStat is now 2"])
+        hear("Other", 2, balance=5000, crime=2)
+        self.assertEqual(hear(balance=5000, crime=2)[-1], "Probably finished: Other", "every objective was done")
+        self.assertTrue(next(j for j in self.game.snapshot()["jobs"] if j["title"] == "Other")["over"])
+        self.assertIn("At Everus Harbor", hear(balance=5000, crime=2))
+        places = lambda: [e["text"] for e in self.game.log()["events"] if e["text"].startswith("At ")]
+        for spot in ("Moon", "Border", "Moon"):
+            hear(balance=5000, crime=2, path=("Stanton", spot))
+        self.assertEqual(places(), ["At Everus Harbor"], "only passing by")
+        hear(balance=5000, crime=2, path=("Stanton", "Moon"), wait=11)
+        self.assertEqual(places(), ["At Moon", "At Everus Harbor"])
+        for i in range(live.EVENTS + 5):
+            hear(balance=5000 + i % 2 + 1, crime=2)
+        self.assertEqual(len(self.game.log()["events"]), live.EVENTS)
+        hear(balance=5000, wait=live.AWAY + 1)
+        self.assertEqual(self.game.log()["events"][-1]["text"], "Session started with 5,000 aUEC", "a new session, a new log")
+        self.game.forget()
+        self.assertEqual(self.game.log()["events"], [])
+
+    def test_the_list_of_contracts_tracked(self):
+        job = lambda title, *more: pb((1, len(title)), (2, pb((1, title[:2]), (2, title), *more)))
+        hear = lambda n, contract=None, clock=0: (self.game.hear(frame(n, contract=contract, clock=clock)), [(j["title"], j["tracked"], j["objective"], j["done"]) for j in self.game.snapshot()["jobs"]])[1]
+        self.assertEqual(hear(1), [])
+        hear(2, job("Haul", (4, pb((1, "Load at Everus Harbor"))), (5, 1), (6, 2)))
+        self.assertEqual(hear(3, job("Bounty")), [("Bounty", True, "", 0), ("Haul", False, "Load at Everus Harbor", 1)], "the one before is kept as last seen")
+        self.assertEqual([t[:2] for t in hear(4, job("Haul", (5, 2), (6, 2)))], [("Haul", True), ("Bounty", False)], "the tracked one comes first, and isn't listed twice")
+        self.assertEqual([t[:2] for t in hear(5)], [("Haul", False), ("Bounty", False)])
+        self.game.drop(self.game.snapshot()["jobs"][0]["key"])
+        self.assertEqual([t[0] for t in hear(6)], ["Bounty"])
+        hear(7, job("Timed", (7, 9000)), 5000)
+        self.assertEqual([t[0] for t in hear(8, clock=9001)], ["Bounty"], "run out")
+        for n in range(30):
+            hear(10 + n, job(f"Job {n}"))
+        self.assertEqual(len(self.game.snapshot()["jobs"]), live.JOBS)
+        self.game.pause(True)
+        self.assertEqual(self.game.snapshot()["jobs"], [])
+        self.game.forget()
+        self.assertEqual(hear(50), [])
+
     def test_a_frozen_stream_is_not_shown_as_live(self):
         with mock.patch.object(live.time, "monotonic", side_effect=[100, 104, 111]):
             self.game.hear(frame(5))
@@ -875,9 +939,9 @@ class Live(unittest.TestCase):
         self.assertEqual(self.ask(here, "/api/live", Host="evil.example")[0], 403, "another website pointing its name at this computer")
         self.assertEqual(self.ask(here, "/api/live/settings", {"passphrase": "x"}, Host="evil.example")[0], 403)
         self.assertEqual(self.ask(here, "/api/live/settings", {"passphrase": "x"}, **{"X-SCHIT": "0"})[0], 404)
-        for path in ("/api/live", "/api/live/nearby"):
+        for path in ("/api/live", "/api/live/nearby", "/api/live/log"):
             self.assertEqual(self.ask(tablet, path)[0], 401)
-        for path in ("/api/live/settings", "/api/live/route", "/api/live/pause", "/api/live/commands", "/api/live/press", "/api/live/code", "/api/live/forget", "/api/live/off", "/api/sync"):
+        for path in ("/api/live/settings", "/api/live/route", "/api/live/drop", "/api/live/pause", "/api/live/commands", "/api/live/press", "/api/live/code", "/api/live/forget", "/api/live/off", "/api/sync"):
             self.assertEqual(self.ask(tablet, path, {})[0], 403, path)
         self.assertEqual(self.ask(tablet, "/api/live/pair", {"code": ""})[0], 400)
         code = self.ask(here, "/api/live/code", {})[1]["code"]
@@ -1097,7 +1161,7 @@ class Service(unittest.TestCase):
         self.assertEqual((got["title"], got["pay"], got["versions"], got["blueprints"], got["ids"]), ("Retake Boarded Vessel", [1000, 3000], 1, [], ["m4"]))
         self.assertEqual(got["scope"], "Salvage")
         game = live.Game()
-        said = lambda title: (game.hear(frame(contract=pb((1, len(title)), (2, pb((2, title)))))), service.live_nearby()["contract"])[1]
+        said = lambda title: (game.hear(frame(len(title), contract=pb((1, len(title)), (2, pb((2, title)))))), next(iter(service.live_nearby()["jobs"].values()))["about"])[1]
         with mock.patch.object(live, "GAME", game), mock.patch.object(trade, "_data", {}):
             bare, prints = said("Retake Boarded Vessel"), said("Need Salvagers")
             self.assertEqual((bare["briefed"], prints["briefed"], prints["advice"]["solo"], "ids" in bare), (True, False, "Solo", False))

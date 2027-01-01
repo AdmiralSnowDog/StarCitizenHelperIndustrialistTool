@@ -2,6 +2,7 @@ import { loader } from "/objective.js";
 import { showLive } from "/live.js";
 import { showMaps } from "/maps.js";
 import { showStarmap } from "/starmap.js";
+import { showLog } from "/log.js";
 
 const main = document.getElementById("main");
 const box = document.getElementById("q");
@@ -408,7 +409,7 @@ async function location_(id) {
 
 /* ---- routing ---- */
 
-const PAGES = { "": home, search: home, blueprints, blueprint, missions, mission, ores, ore, place, trade, refine, locations, location: location_, live: showLive, maps: showMaps, starmap: showStarmap };
+const PAGES = { "": home, search: home, blueprints, blueprint, missions, mission, ores, ore, place, trade, refine, locations, location: location_, live: showLive, log: showLog, maps: showMaps, starmap: showStarmap };
 
 function where() {
   const [path, query] = location.hash.replace(/^#\/?/, "").split("?");

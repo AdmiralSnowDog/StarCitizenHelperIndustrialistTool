@@ -24,6 +24,7 @@ python3 -m unittest discover tests  # tests; they never touch the network
   `nearby.py` matches what it says to our places, ships and missions. CIG's
   [terms](https://github.com/cig-oss/starcitizen-sdk/blob/HEAD/LICENSE) apply: only a player's own click may press a control (`Game.press`, the fixed `COMMANDS`, off by default, never from a tablet, never set off by telemetry), keep telemetry on the player's own devices, never store,
   log or pool it, and no game logos on the Live page.
+- The Live page's mission list is every contract tracked since SCHIT started (`Game.jobs`), because the game only sends the tracked one. It's telemetry, so it stays in memory.
 - `lamp.json`: the ships with LAMP, from the Star Citizen Wiki, because the game only says whether it's on. Update it when a patch adds more.
 - `service.py`: JSON API and static files. Port 8770 is this computer; 8771 is the same site for tablets, where live data needs pairing and nothing can be changed.
 - `halo.json`: hand-kept survey facts, each with its source. Don't add numbers that have no source.
@@ -34,7 +35,7 @@ python3 -m unittest discover tests  # tests; they never touch the network
 - `web/starmap.js` is the star map and its shared waypoint plans. A plan is picked by hand and travels inside its link; never put anything from telemetry in one,
   because CIG's terms don't let it be shared. A link can come from anyone, so `unpack` checks all of it.
 - `web/app.js` pages, `web/maps.js` maps, `web/live.js` the Live page and `web/instruments.js` its drawn dials (our own drawings only),
-  `web/money.js` its balance graph, `web/rocks.js` its rock finder and `web/lookup.js` its ship and player lookup, `web/objective.js` the trade routes loaded into it and the order of stops for them, which `nearby.plan` works out (only the picks and what was marked by hand are saved; progress comes from telemetry, so it stays in memory). A player's handle is only ever typed by hand and
+  `web/money.js` its balance graph, `web/log.js` the Log tab (events from `Game.watch`, in memory only), `web/rocks.js` its rock finder and `web/lookup.js` its ship and player lookup, `web/objective.js` the trade routes loaded into it and the order of stops for them, which `nearby.plan` works out (only the picks and what was marked by hand are saved; progress comes from telemetry, so it stays in memory). A player's handle is only ever typed by hand and
   opened on RSI's site in a new tab: never fetch, match or keep anything about other players. API text goes into the page as text only, never as HTML.
 
 RSI's [fan rules](https://support.robertsspaceindustries.com/hc/en-us/articles/360006895793-Star-Citizen-Fankit-and-Fandom-FAQ) require the

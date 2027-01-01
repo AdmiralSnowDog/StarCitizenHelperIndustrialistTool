@@ -51,10 +51,14 @@ ADDRESS = os.environ.get("SCHIT_GAME", "127.0.0.1:2942")
 FROZEN = 5         # seconds without a new frame before what we have counts as old
 AWAY = 3600        # seconds out of the game before the next visit counts as a new session
 CHANGES = 300      # how many balance changes are kept, in memory
+EVENTS = 500       # lines kept in the session's log, in memory
+PAID = 30          # seconds between a mission ending and a payment for the two to be taken as one
+STAY = 10          # seconds in a place before the log says so, or passing a border would fill it
 SETTLED = 600      # seconds of play before a figure per hour means anything
 CODE_LASTS = 300
 GUESSES = 5
 LOW, VERY_LOW = 25, 10       # percent of fuel, food or water left
+JOBS = 20  # contracts kept in the list
 SOON, VERY_SOON = 600, 180    # seconds left on the tracked contract
 
 # The parts of a frame SCHIT uses, by field number: (name, kind). A dict is a message; a list holds what repeats.
@@ -292,6 +296,7 @@ class Game:
         self.lock, self.wake = threading.Lock(), threading.Event()
         self.call, self.started, self.paused = None, False, False
         self.pressing = threading.Lock()
+        self.numbered = 0
         self.forget()
         self.status, self.problem = "off", None
 
@@ -300,6 +305,9 @@ class Game:
         self.session = None
         self.left = None  # the last place we could name, for planning while in open space
         self.gunning = None  # the turret seat, and when the game last said so
+        self.events, self.told, self.nearing = [], {}, None  # the log, what it last said of each thing, and a place not stayed in yet
+        self.ended = self.paid = None  # the last mission to end and the last payment, until they're matched
+        self.jobs = {}  # every contract tracked since SCHIT started, as last seen: the game only ever sends the tracked one
         self.runs = {}  # how far along each loaded trade route is, by its id
 
     def man_turret(self, now, chair):
@@ -314,6 +322,91 @@ class Game:
         if now["turret"] and now["weapons"] and not now["weapons"]["decoys"] and not now["weapons"]["noise"]:
             now["weapons"].update(decoys=None, noise=None)  # a turret seat lists the pods without an amount, which would read as run out
 
+    def follow(self, contract, clock):
+        """Remember the tracked contract, for a list of them. Only ever in memory. Two alike can't be told apart, so they share a place in it."""
+        if contract and contract["title"]:
+            uid = contract["id"], contract["title"]
+            old = self.jobs.pop(uid, None)  # back in at the end: the latest is last
+            self.numbered += not old
+            self.jobs[uid] = {**contract, "key": old["key"] if old else self.numbered, "seen": round(time.time() * 1000)}
+        for uid in [uid for uid, j in self.jobs.items() if j["ends"] and j["ends"] < clock] + list(self.jobs)[:-JOBS]:
+            self.jobs.pop(uid, None)
+
+    def followed(self, contract):
+        """The latest first, which is the tracked one if there is one."""
+        uid = contract and (contract["id"], contract["title"])
+        return [{**j, "tracked": k == uid, "seen": None if k == uid else j["seen"]} for k, j in reversed(self.jobs.items())]
+
+    def note(self, kind, text, **more):
+        where = self.now["where"] if self.now else []
+        event = {"at": round(time.time() * 1000), "kind": kind, "text": text, "where": where[-1] if where else None, **more}
+        self.events.append(event)
+        del self.events[:-EVENTS]
+        return event
+
+    def watch(self, now, at, loading):
+        """The session's log. Only ever in memory. `loading` is when a mission is tracked but the game hasn't sent its details yet."""
+        if not self.session or not now["playing"]:
+            return
+        ship, crime, place = now["ship"] and now["ship"]["name"], now.get("crime", 0), now["where"][-1] if now["where"] else None
+        if ship and ship != self.told.get("ship"):
+            self.note("travel", f"Aboard {ship}")
+            self.told["ship"] = ship
+        if crime != self.told.setdefault("crime", crime):
+            self.note("law", f"CrimeStat is now {crime}" if crime else "CrimeStat cleared")
+            self.told["crime"] = crime
+        if place == self.told.get("place") or not place:
+            self.nearing = None
+        elif not self.nearing or self.nearing[0] != place:
+            self.nearing = place, at
+        elif at - self.nearing[1] >= STAY:
+            self.note("travel", f"At {place}")
+            self.told["place"], self.nearing = place, None
+        if not loading:
+            self.watch_job(now["contract"], at)
+
+    def watch_job(self, job, at):
+        old = self.told.get("job")
+        job = job if job and job["title"] else None
+        self.told["job"] = job
+        uid = lambda j: j and (j["id"], j["title"])
+        same = uid(job) == uid(old)
+        if old and (not same or job["done"] < old["done"]):  # gone, swapped for another, or back at the start because it's a new copy
+            all_done = 0 < old["total"] <= old["done"]
+            text = f"Started over: {old['title']}" if same else f"No longer tracking: {old['title']}"
+            self.ended = {"at": at, "uid": uid(old), "title": old["title"], "event": self.note("mission", text)}
+            if all_done:
+                self.finish()
+            self.match(at)
+        if job and (not same or job["done"] < old["done"]):
+            self.note("mission", f"Tracking: {job['title']}", detail=job["objective"])
+        elif job:
+            if job["done"] > old["done"]:
+                self.note("mission", f"{job['done']} of {job['total']} objectives done: {job['title']}")
+            counting = lambda j: re.sub(r"\d+", "", j["objective"])  # "3/5 boxes" isn't a new objective at each box
+            if job["objective"] and counting(job) != counting(old):
+                self.note("mission", f"New objective: {job['objective']}", detail=job["title"])
+
+    def match(self, at):
+        """A payment close to a mission's end suggests it was finished. The game never says so itself."""
+        if self.ended and self.paid and abs(self.ended["at"] - self.paid) <= PAID:
+            self.finish()
+            self.ended = self.paid = None
+
+    def finish(self):
+        self.ended["event"].update(text=f"Probably finished: {self.ended['title']}", finished=True)
+        if self.ended["uid"] in self.jobs:
+            self.jobs[self.ended["uid"]]["over"] = True
+
+    def log(self):
+        with self.lock:
+            return {"status": self.status, "session": self.earned(), "events": [dict(e) for e in reversed(self.events)]}
+
+    def drop(self, key):
+        """Take one off the list, because the player says it's over."""
+        with self.lock:
+            self.jobs = {uid: j for uid, j in self.jobs.items() if j["key"] != key}
+
     def count(self, now, at):
         """Every move of the balance this session, and how long was spent playing. Only ever in memory."""
         if not now["playing"] or not now["balance"]:  # it reads 0 until the server has sent it
@@ -321,6 +414,8 @@ class Game:
         s = self.session
         if s is None or at - s["seen"] > AWAY:
             s = self.session = {"start": now["balance"], "balance": now["balance"], "began": round(time.time() * 1000), "played": 0, "earned": 0, "spent": 0, "changes": [], "trimmed": False}
+            self.events, self.told, self.nearing, self.ended, self.paid = [], {}, None, None, None
+            self.note("session", f"Session started with {now['balance']:,} aUEC")
         elif at - s["seen"] < FROZEN:  # time in the menus or disconnected isn't playing
             s["played"] += at - s["seen"]
         amount = now["balance"] - s["balance"]
@@ -330,6 +425,10 @@ class Game:
             if len(s["changes"]) > CHANGES:
                 s["changes"].pop(0)
                 s["trimmed"] = True
+            self.note("money", "Received" if amount > 0 else "Spent", amount=amount, balance=now["balance"], where=now["where"][-1] if now["where"] else None)
+            if amount > 0:
+                self.paid = at
+                self.match(at)
         s.update(seen=at, balance=now["balance"])
 
     def earned(self):
@@ -367,6 +466,8 @@ class Game:
             if sequence != self.sequence or self.now is None:  # the same number again means the stream is stuck
                 self.heard, self.sequence = time.monotonic(), sequence
                 self.count(now, self.heard)
+                self.follow(now["contract"], frame.get("header", {}).get("clock") or time.time() * 1000)
+                self.watch(now, self.heard, tracked is not None and self.contract is None)
             if not self.paused:  # switched off while this frame was being read
                 self.now, self.status, self.problem = now, "connected", None
 
@@ -374,7 +475,8 @@ class Game:
         with self.lock:
             fresh = self.now is not None and time.monotonic() - self.heard < FROZEN
             status = "waiting" if self.status == "connected" and not fresh else self.status
-            return {"status": status, "problem": self.problem, "now": self.now if fresh and status == "connected" else None, "flown": self.flown, "session": self.earned()}
+            return {"status": status, "problem": self.problem, "now": self.now if fresh and status == "connected" else None, "flown": self.flown, "session": self.earned(),
+                    "jobs": self.followed(self.now["contract"]) if fresh and status == "connected" else []}
 
     def connect(self, address, passphrase):
         channel = grpc.insecure_channel(address, options=[("grpc.keepalive_time_ms", 30000), ("grpc.enable_http_proxy", 0)])

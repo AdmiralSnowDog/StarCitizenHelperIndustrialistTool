@@ -34,7 +34,7 @@ BANDS = {b["band"]: b for b in HALO["aaron_halo"]["bands"]}
 PAGE = 50
 KINDS = {"js": "text/javascript", "css": "text/css", "svg": "image/svg+xml", "png": "image/png"}
 FILES = {"/": ("index.html", "text/html"), **{f"/{name}": (name, KINDS[name.rsplit(".")[-1]]) for name in (
-    "app.js", "live.js", "instruments.js", "money.js", "lookup.js", "objective.js", "rocks.js", "maps.js", "starmap.js", "theme.js", "style.css", "icon.svg",
+    "app.js", "live.js", "instruments.js", "money.js", "log.js", "lookup.js", "objective.js", "rocks.js", "maps.js", "starmap.js", "theme.js", "style.css", "icon.svg",
     *(f"logo-{n}.png" for n in ("default", "origin", "rsi", "anvil", "robotech", "genesis", "akira", "bebop", "silentrunning", "bladerunner", "battlebeyond")))}}
 
 
@@ -508,13 +508,26 @@ def add_run(runs, sent):
     return [*runs, {"marked": 0, **new, "id": max([at, *(r["id"] + 1 for r in runs)]), "loaded": at}]
 
 
+def about_job(db, data, job):
+    """What our own data says about a contract the game sent, and the place it names."""
+    found = nearby.contract(db, job)
+    if found:
+        said = list(advice(db, found.pop("ids")).values())  # the hardest version, when it could be several
+        found["briefed"] = not said  # no enemies or cargo downloaded for a mission without blueprints, so only its briefing can say
+        said = said or [advise.advise(advise.facts({}, {}), found["description"])]
+        found["advice"] = max(said, key=lambda a: -1 if a["level"] is None else a["level"], default=None)
+    system = found and found["systems"] if found and "," not in (found["systems"] or ",") else None
+    spot = data and (nearby.goal(data, {**job, "total": 0}, system) or nearby.goal(data, {**job, "total": 0, "objective": job["title"]}, system))
+    return {"about": found, "place": spot["to"] if spot else None}
+
+
 def live_nearby(picked=None):
     """What SCHIT can say about where you are, what you can spend, the contract you track, and the ship you picked or else last flew."""
     said = live.GAME.snapshot()
     now = said["now"]
     if not now or not now["playing"]:
         return {"playing": False}
-    data, out = trade.load(), {"playing": True, "here": None, "nearest": [], "trade": None, "contract": None, "ships": [], "rocks": None, "money": live.GAME.money(), "places": [],
+    data, out = trade.load(), {"playing": True, "here": None, "nearest": [], "trade": None, "jobs": {}, "ships": [], "rocks": None, "money": live.GAME.money(), "places": [],
                                "services": {k: v[0] for k, v in guide.SERVICES.items()}}
     if data:
         here = nearby.locate(data, now["where"])
@@ -527,15 +540,10 @@ def live_nearby(picked=None):
         out["trade"] = {"ship": flown and trade.brief(flown), "scope": scope, "budget": now["balance"], "items": []}
         if flown and start and now["balance"] > 0:
             out["trade"]["items"] = trade.best(data, flown["scu"], *trade.speed(data, flown), now["balance"], start, legal=True)[:5]
-    if (now["contract"] or now["seat"]) and sync.DB.exists():
+    if (said["jobs"] or now["seat"]) and sync.DB.exists():
         db = sync.connect()
         try:
-            out["contract"] = now["contract"] and nearby.contract(db, now["contract"])
-            if out["contract"]:
-                said = list(advice(db, out["contract"].pop("ids")).values())  # the hardest version, when it could be several
-                out["contract"]["briefed"] = not said  # no enemies or cargo downloaded for a mission without blueprints, so only its briefing can say
-                said = said or [advise.advise(advise.facts({}, {}), out["contract"]["description"])]
-                out["contract"]["advice"] = max(said, key=lambda a: -1 if a["level"] is None else a["level"], default=None)
+            out["jobs"] = {j["key"]: about_job(db, data, j) for j in said["jobs"]}
             out["rocks"] = nearby.rocks(db, now["where"], "Ship" if now["ship"] is None or now["ship"]["flies"] else "Vehicle") if now["seat"] else None
         finally:
             db.close()
@@ -563,6 +571,8 @@ def change_live(what, sent):
         wrong = live.GAME.press(str(sent.get("what")), str(sent.get("to")))
         if wrong:
             raise Problem(409, wrong)
+    elif what == "drop":
+        live.GAME.drop(sent.get("key"))
     elif what == "route":
         change_route(sent)
     elif what == "code":
@@ -665,8 +675,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def get(self):
         url = urlsplit(self.path)
-        if url.path in ("/api/live", "/api/live/nearby"):
+        if url.path in ("/api/live", "/api/live/nearby", "/api/live/log"):
             self.may_see_live()
+            if url.path == "/api/live/log":
+                return self.reply(200, live.GAME.log())
             picked = parse_qs(url.query).get("ship", [None])[0]
             return self.reply(200, live_state(self.tablet, picked) if url.path == "/api/live" else live_nearby(picked))
         if url.path.startswith("/api/"):

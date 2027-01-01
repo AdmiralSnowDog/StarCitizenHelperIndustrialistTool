@@ -360,7 +360,18 @@ tr.pick { cursor: pointer; }
 .results li a:hover { text-decoration: underline; }
 .results li span { display: block; color: var(--soft); font-size: .85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pager { display: flex; gap: .7rem; align-items: center; margin-top: 1rem; }
-.story { white-space: pre-line; max-width: 70ch; } .job details { margin: .5rem 0; }
+.picks { display: flex; flex-wrap: wrap; gap: .4rem; margin: .8rem 0; } .picks button[aria-pressed="true"] { background: var(--ink); color: var(--page); }
+.log { list-style: none; margin: 0; padding: 0; } .log li { display: flex; align-items: baseline; gap: .8rem; margin: .25rem 0; padding: .35rem .8rem; background: var(--card); border-left: 4px solid var(--line); border-radius: 6px; }
+.log .what { flex: 1; min-width: 0; } .log .what > * + *, .log .sum > * { display: block; } .log .sum { text-align: right; white-space: nowrap; }
+.log .money { border-left-color: var(--good); } .log .money strong, .log .finished .what > :first-child { color: var(--good); } .log .money.out, .log .law { border-left-color: var(--warn); } .log .money.out strong { color: var(--warn); } .log .mission { border-left-color: var(--route); }
+.story { white-space: pre-line; max-width: 70ch; }
+.mission { margin: .35rem 0; padding: .4rem .8rem; background: var(--card); border-left: 4px solid var(--line); border-radius: 6px; } .mission.tracked { border-left-color: var(--good); }
+.mission > summary { cursor: pointer; list-style: none; } .mission > summary::-webkit-details-marker { display: none; } .mission details { margin: .5rem 0; }
+.mission .row { display: flex; flex-wrap: wrap; align-items: center; gap: 0 .7rem; } .mission .gap { flex: 1; } .mission > div { padding-top: .4rem; }
+.mission > summary .row:first-child::before { content: "▸"; color: var(--soft); } .mission[open] > summary .row:first-child::before { content: "▾"; }
+.pin::before { content: ""; display: inline-block; width: .5rem; height: .5rem; margin-right: .45rem; border: 2px solid var(--route); border-radius: 50% 50% 50% 0; transform: rotate(-45deg); }
+.steps { display: inline-flex; align-items: center; gap: 3px; font-size: .85rem; } .steps i { width: 14px; height: 7px; border: 1px solid var(--soft); border-radius: 2px; } .steps i.done { background: var(--good); border-color: var(--good); } .steps i:last-of-type { margin-right: .3rem; }
+.tag { padding: 0 .55rem; border: 1px solid var(--good); border-radius: 99px; color: var(--good); font-size: .75rem; }
 .mapgrid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 1.5rem; align-items: start; }
 .mapgrid > * { min-width: 0; }
 .tall { max-height: 560px; overflow: auto; }
