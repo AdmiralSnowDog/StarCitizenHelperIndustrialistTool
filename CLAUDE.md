@@ -31,6 +31,8 @@ python3 -m unittest discover tests  # tests; they never touch the network
   `web/index.html`. Captain Hober, Origin, RSI, Anvil, both Robotech styles, Akira, Cowboy Bebop, Silent Running, Blade Runner and Battle Beyond the Stars use pictures
   supplied by the owner (`web/logo-*.png`). The Outland patch
   is redrawn from the screen, at the owner's request. Drake and light mode use our dragon. Draw originals for the rest unless the owner supplies a logo.
+- `web/starmap.js` is the star map and its shared waypoint plans. A plan is picked by hand and travels inside its link; never put anything from telemetry in one,
+  because CIG's terms don't let it be shared. A link can come from anyone, so `unpack` checks all of it.
 - `web/app.js` pages, `web/maps.js` maps, `web/live.js` the Live page and `web/instruments.js` its drawn dials (our own drawings only),
   `web/money.js` its balance graph, `web/rocks.js` its rock finder and `web/lookup.js` its ship and player lookup, `web/objective.js` the trade routes loaded into it and the order of stops for them, which `nearby.plan` works out (only the picks and what was marked by hand are saved; progress comes from telemetry, so it stays in memory). A player's handle is only ever typed by hand and
   opened on RSI's site in a new tab: never fetch, match or keep anything about other players. API text goes into the page as text only, never as HTML.

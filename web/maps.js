@@ -1,9 +1,9 @@
 import { h, api, num, table } from "/app.js";
 
 const NS = "http://www.w3.org/2000/svg";
-const SIZE = 640;
+export const SIZE = 640;
 
-function s(tag, attrs = {}, ...kids) {
+export function s(tag, attrs = {}, ...kids) {
   const el = document.createElementNS(NS, tag);
   for (const [k, v] of Object.entries(attrs)) {
     if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
@@ -15,16 +15,16 @@ function s(tag, attrs = {}, ...kids) {
 
 const million = (km) => `${(km / 1e6).toFixed(2)} million km`;
 const shade = (count) => (count < 500 ? 1 : count < 1000 ? 2 : count < 2000 ? 3 : 4);
-const short = (name) => name.replace(/^([A-Z]{3}-L\d) .*/, "$1").replace("People's Service Station", "Service Station");
+export const short = (name) => name.replace(/^([A-Z]{3}-L\d) .*/, "$1").replace("People's Service Station", "Service Station");
 
 /* Top-down map. The view is a centre (km) and a scale (km across). It redraws on every move, so lines and labels keep their size. */
-function starMap(draw, label) {
+export function starMap(draw, label, { least = 2e5, tap } = {}) {
   const svg = s("svg", { class: "map", viewBox: `0 0 ${SIZE} ${SIZE}`, role: "img", "aria-label": label });
   const view = { x: 0, y: 0, span: 1e8 };
   const px = (x, y) => [SIZE / 2 + ((x - view.x) / view.span) * SIZE, SIZE / 2 - ((y - view.y) / view.span) * SIZE];
   const len = (km) => (km / view.span) * SIZE;
   const redraw = () => svg.replaceChildren(...draw({ px, len, view }).flat(9).filter(Boolean));
-  const set = (next) => { Object.assign(view, next); view.span = Math.min(2.4e8, Math.max(2e5, view.span)); redraw(); };
+  const set = (next) => { Object.assign(view, next); view.span = Math.min(2.4e8, Math.max(least, view.span)); redraw(); };
   const spot = (e) => { const r = svg.getBoundingClientRect(); return [((e.clientX - r.left) / r.width - 0.5) * view.span, (0.5 - (e.clientY - r.top) / r.height) * view.span]; };
   svg.addEventListener("wheel", (e) => {
     e.preventDefault();
@@ -32,16 +32,20 @@ function starMap(draw, label) {
     set({ x: view.x + dx * (1 - f), y: view.y + dy * (1 - f), span: view.span * f });
   }, { passive: false });
   let grab = null;
-  svg.addEventListener("pointerdown", (e) => { grab = { at: spot(e), x: view.x, y: view.y }; svg.setPointerCapture(e.pointerId); });
+  svg.addEventListener("pointerdown", (e) => { grab = { at: spot(e), x: view.x, y: view.y, from: [e.clientX, e.clientY] }; svg.setPointerCapture(e.pointerId); });
   svg.addEventListener("pointermove", (e) => { if (grab) { const [x, y] = spot(e); set({ x: grab.x - x + grab.at[0], y: grab.y - y + grab.at[1] }); } });
+  if (tap) svg.addEventListener("pointerup", (e) => { // a press that didn't drag
+    const r = svg.getBoundingClientRect();
+    if (grab && Math.hypot(e.clientX - grab.from[0], e.clientY - grab.from[1]) < 5) tap([((e.clientX - r.left) / r.width) * SIZE, ((e.clientY - r.top) / r.height) * SIZE]);
+  });
   for (const end of ["pointerup", "pointercancel"]) svg.addEventListener(end, () => { grab = null; });
   return { svg, set, zoom: (f) => set({ span: view.span * f }), redraw };
 }
 
-const visible = ([x, y], pad = 10) => x > -pad && y > -pad && x < SIZE + pad && y < SIZE + pad;
+export const visible = ([x, y], pad = 10) => x > -pad && y > -pad && x < SIZE + pad && y < SIZE + pad;
 
 /* Labels are placed in order of importance; one that would cover another is left out (hover still names it). */
-function labeller() {
+export function labeller() {
   const taken = [];
   return (x, y, text, cls = "") => {
     const w = text.length * 6.6 + 6, left = x + 9 + w > SIZE ? x - 9 - w : x + 9;
@@ -52,9 +56,9 @@ function labeller() {
   };
 }
 
-const dot = (p, r, cls, name) => visible(p) && s("g", {}, s("circle", { cx: p[0], cy: p[1], r, class: cls }), s("circle", { cx: p[0], cy: p[1], r: 12, fill: "transparent" }), s("title", {}, name));
+export const dot = (p, r, cls, name) => visible(p) && s("g", {}, s("circle", { cx: p[0], cy: p[1], r, class: cls }), s("circle", { cx: p[0], cy: p[1], r: 12, fill: "transparent" }), s("title", {}, name));
 
-function scaleBar(view) {
+export function scaleBar(view) {
   const goal = view.span / 4, unit = 10 ** Math.floor(Math.log10(goal)), km = [5, 2, 1].map((n) => n * unit).find((n) => n <= goal);
   const w = (km / view.span) * SIZE;
   return [s("path", { d: `M14 ${SIZE - 22}v6h${w}v-6`, fill: "none", stroke: "currentColor" }),
@@ -73,7 +77,7 @@ function basics(system, { px, len }, label, skip = new Set()) {
   };
 }
 
-function controls(map, views) {
+export function controls(map, views) {
   return h("div", { class: "bar" }, views.map(([name, go]) => h("button", { type: "button", onclick: go }, name)),
     h("button", { type: "button", "aria-label": "Zoom in", onclick: () => map.zoom(0.6) }, "+"), h("button", { type: "button", "aria-label": "Zoom out", onclick: () => map.zoom(1.67) }, "−"));
 }

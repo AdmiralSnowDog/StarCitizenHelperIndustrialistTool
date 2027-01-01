@@ -39,6 +39,8 @@ Without Docker: `python3 service.py` (Python 3.9 or newer). Only the Live page n
   earned and spent, when and where. An hour away from the game, or restarting SCHIT, starts a new session. Pick a ship to see its trades before you call it up. It warns you of a stall, when fuel, food or water is low, when your tracked contract
   is about to run out, and when you have a CrimeStat, and when the air around you isn't breathable. The game
   doesn't share whether your helmet is on. Setup is below.
+- **Star map**: Stanton, Pyro and Nyx from above, with their stations, moons and outposts. Pick waypoints, add notes and share the plan with friends as a link
+  or as text. The plan is inside the link, so nothing is uploaded. SCHIT can't set a route in the game.
 - **Halo maps**: Aaron Halo (Stanton), Glaciem Ring and Keeger Belt (Nyx), and Akiro Cluster (Pyro).
 - **Looks**: a light mode, and nineteen dark styles: Captain Hober (what new visitors get), Origin, RSI, Anvil, Drake, LCARS, Star Wars, Aliens, Outland, 2001 / 2010, Silent Running, The Matrix, Akira, Robotech, Robotech Genesis, Cowboy Bebop, Blade Runner, Terminator and Battle Beyond the Stars. "Set as default" makes the page always open in that look; without one it opens in the last look used. Both are remembered per browser.
 

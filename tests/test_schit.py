@@ -980,6 +980,28 @@ class Live(unittest.TestCase):
             self.assertEqual(service.live_nearby(), {"playing": False})
 
 
+class Starmap(unittest.TestCase):
+    def test_places(self):
+        db = sync.connect(":memory:")
+        self.addCleanup(db.close)
+        db.executescript(sync.TABLES)
+        spots = [("Hurston", "Planet", 1e7, 0, 0), ("Arial", "Moon", 1e7 + 50000, 0, 0), ("HUR-L1 Green Glade Station", "Manmade_VisibleOnInteraction", 9e6, 0, 0), ("Lonely Mine", "Outpost", 1e7 + 1005, 0, 1),
+                 ("Lonely Mine", "Outpost", 1e7 - 1005, 0, 1), ("Secret Base", "Outpost", 1e7, 1, 1), ("Stanton-Pyro Jump Point", "JumpPoint", 0, 1, 0), ("Stanton", "Star", 0, 0, 0), ("jumppointturrets", "unknown", 0, 0, 1)]
+        db.executemany("INSERT INTO marker VALUES (?, 'stanton', ?, ?, 0, 0, ?, ?)", spots)
+        db.executemany("INSERT INTO body VALUES (?, 'stanton', ?)", [("Hurston", 1000), ("Arial", 300)])
+        db.execute("INSERT INTO deposit (ore, place, system) VALUES ('x', 'HUR L1', 'Stanton')")
+        places = [{"id": "s9", "name": "HUR-L1 Green Glade Station (Stanton)", "system": "Stanton", "kind": "Station", "has": ["trade"]}]
+        with mock.patch.object(trade, "load", lambda: {"guide": places}):
+            got = {p["name"]: p for p in service.starmap(db, {})["places"]}
+        self.assertEqual(sorted(got), ["Arial", "HUR-L1 Green Glade Station", "Hurston", "Lonely Mine", "Stanton-Pyro Jump Point"], "named once, and nothing the game hides but a jump point")
+        station = got["HUR-L1 Green Glade Station"]
+        self.assertEqual((station["guide"], station["ores"], station["has"], station["rank"], station["near"]), ("s9", "HUR L1", ["trade"], 0, None))
+        self.assertEqual(got["Lonely Mine"]["near"], {"name": "Hurston", "radius": 1000, "on": True})
+        self.assertEqual((got["Arial"]["near"]["name"], got["Arial"]["rank"], got["Hurston"]["near"]), ("Hurston", 1, None))
+        with mock.patch.object(trade, "load", lambda: {}):
+            self.assertEqual(len(service.starmap(db, {})["places"]), 5, "works before the guide has been downloaded")
+
+
 class Text(unittest.TestCase):
     def test_names(self):
         self.assertEqual([sync.ore_name(n) for n in ("Agricium (Ore)", "Raw Ice", "Hephaestanite (R)", "Hadanite")], ["Agricium", "Ice", "Hephaestanite", "Hadanite"])

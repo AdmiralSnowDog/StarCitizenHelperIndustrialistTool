@@ -8,6 +8,7 @@
 import argparse
 import functools
 import json
+import math
 import os
 import re
 import threading
@@ -33,7 +34,7 @@ BANDS = {b["band"]: b for b in HALO["aaron_halo"]["bands"]}
 PAGE = 50
 KINDS = {"js": "text/javascript", "css": "text/css", "svg": "image/svg+xml", "png": "image/png"}
 FILES = {"/": ("index.html", "text/html"), **{f"/{name}": (name, KINDS[name.rsplit(".")[-1]]) for name in (
-    "app.js", "live.js", "instruments.js", "money.js", "lookup.js", "objective.js", "rocks.js", "maps.js", "theme.js", "style.css", "icon.svg",
+    "app.js", "live.js", "instruments.js", "money.js", "lookup.js", "objective.js", "rocks.js", "maps.js", "starmap.js", "theme.js", "style.css", "icon.svg",
     *(f"logo-{n}.png" for n in ("default", "origin", "rsi", "anvil", "robotech", "genesis", "akira", "bebop", "silentrunning", "bladerunner", "battlebeyond")))}}
 
 
@@ -268,6 +269,31 @@ def quantum_stops(db):
         AND NOT hidden AND (type IN ('Planet', 'Moon') OR type LIKE 'Manmade%') AND name NOT LIKE 'Comm Array%'
         AND name NOT LIKE 'Wikelo%' AND name NOT LIKE 'The %' AND name NOT LIKE 'Security Post%' AND name NOT LIKE 'Covalex%'
         ORDER BY name""")}
+
+
+def starmap(db, q):
+    """Every place with a name and a position that the game itself shows, and what we know about each. The ones it hides stay hidden, apart from the jump points."""
+    plain = lambda name: re.sub(r"\W|station$", "", re.sub(r" \(.*\)$", "", name.lower()))
+    guide = {(p["system"], plain(p["name"])): p for p in trade.load().get("guide", [])}
+    ores = {(r["system"], r["place"]) for r in rows(db, "SELECT DISTINCT system, place FROM deposit")}
+    found = rows(db, """SELECT m.name, m.system, m.type, m.x, m.y, m.z, b.radius FROM marker m LEFT JOIN body b ON b.name = m.name AND b.system = m.system AND m.type IN ('Planet', 'Moon')
+        WHERE m.type NOT IN ('Star', 'unknown') AND (NOT m.hidden OR m.type = 'JumpPoint' AND m.name LIKE '%Jump Point') GROUP BY m.system, m.name ORDER BY m.name""")
+    out = []
+    for p in found:
+        system, far = p["system"].capitalize(), lambda b: math.dist((p["x"], p["y"], p["z"]), (b["x"], b["y"], b["z"]))
+        known = guide.get((system, plain(p["name"])))
+        orbit = re.match(r"([A-Z]{3})-L(\d) ", p["name"])
+        mined = next((n for n in (p["name"], orbit and f"{orbit[1]} L{orbit[2]}") if (system, n) in ores), None)
+        near = None
+        if p["type"] != "Planet":
+            body = min((b for b in found if b["radius"] and b["system"] == p["system"] and b is not p and (p["type"] != "Moon" or b["type"] == "Planet")), key=far, default=None)
+            if body and (p["type"] == "Moon" or far(body) < body["radius"] * 10):
+                near = {"name": body["name"], "radius": body["radius"], "on": far(body) < body["radius"] * 1.03}
+        # 0 always shows, 1 from nearby, 2 from closer still
+        rank = 0 if p["type"] in ("Planet", "JumpPoint") or known and known["kind"] in ("City", "Station") else 1 if p["type"] == "Moon" else 2
+        out.append({**p, "system": system, "x": round(p["x"]), "y": round(p["y"]), "z": round(p["z"]), "rank": rank, "near": near,
+                    "guide": known and known["id"], "has": known["has"] if known else [], "ores": mined})
+    return {"places": out}
 
 
 def halo(db, q):
@@ -541,7 +567,7 @@ def change_live(what, sent):
     return {"ok": True}
 
 
-LISTS = {"status": status, "search": search, "blueprints": blueprints, "missions": missions, "ores": ores, "halo": halo,
+LISTS = {"status": status, "search": search, "blueprints": blueprints, "missions": missions, "ores": ores, "halo": halo, "starmap": starmap,
          "routes": halo_routes}
 SINGLE = {"blueprint": blueprint, "mission": mission, "ore": ore, "place": place}
 
