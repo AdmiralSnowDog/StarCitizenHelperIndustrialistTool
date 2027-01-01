@@ -262,8 +262,8 @@ def same_title(ours, theirs):
 
 
 def contract(db, tracked):
-    """The missions the tracked contract could be, and what blueprints they can award."""
-    rows = [dict(r) for r in db.execute("SELECT id, key, title, faction FROM mission WHERE released")]
+    """The missions the tracked contract could be, what SCHIT knows about them, and what blueprints they can award."""
+    rows = [dict(r) for r in db.execute("SELECT * FROM mission WHERE released")]
     found = [r for r in rows if tracked["id"] and tracked["id"].lower() in (r["id"].lower(), (r["key"] or "").lower())]
     if not found and tracked["title"]:
         found = [r for r in rows if same_title(r["title"], tracked["title"])]
@@ -275,4 +275,7 @@ def contract(db, tracked):
     marks = ",".join("?" * len(found))
     prints = [dict(r) for r in db.execute(f"""SELECT b.id, b.name, max(r.chance) AS chance FROM reward r JOIN blueprint b ON b.id = r.blueprint
         WHERE r.mission IN ({marks}) GROUP BY b.id ORDER BY max(r.chance) DESC, b.name""", [r["id"] for r in found])]
-    return {"id": found[0]["id"], "title": found[0]["title"], "versions": len(found), "blueprints": prints}
+    # Only what every version agrees on: which one you have isn't certain.
+    sure = {k: found[0][k] if all(r[k] == found[0][k] for r in found) else None for k in ("description", "scope", "legal", "systems", "min_rank", "max_rank", "reputation", "minutes", "once", "shareable")}
+    pay = [n for r in found for n in (r["reward_min"], r["reward_max"]) if n]
+    return {"id": found[0]["id"], "ids": [r["id"] for r in found], "title": found[0]["title"], "versions": len(found), "blueprints": prints, **sure, "pay": [min(pay), max(pay)] if pay else None}

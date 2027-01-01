@@ -192,7 +192,10 @@ def build(version):
                                " ".join([out.get("type_label") or ""] + [ore_name(i["name"]) for i in b["ingredients"]]))])
 
     STATE.update(stage="Missions", done=1)
-    for m in pages("missions", version=version, **{"filter[has_blueprints]": "true"}):
+    # Every mission in the game, so the Live page knows the contract you're on; those no longer in it only matter for the blueprints they gave.
+    for m in pages("missions", version=version):
+        if not m["released"] and not m.get("blueprints"):
+            continue
         low, high = m.get("min_standing") or {}, m.get("max_standing") or {}
         title = mission_title(m)
         rank = lambda s: None if "PLACEHOLDER" in (s.get("name") or "") else s.get("name")
@@ -239,7 +242,7 @@ def build(version):
     counts = {t: db.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in ("blueprint", "mission", "ore", "deposit", "marker")}
     if not all(counts.values()):
         raise RuntimeError(f"The API returned an empty list: {counts}")
-    insert(db, "meta", [("version", version), ("schema", str(SCHEMA)), ("synced", str(int(time.time())))])
+    insert(db, "meta", [("missions", "all"), ("version", version), ("schema", str(SCHEMA)), ("synced", str(int(time.time())))])
     have = read_meta()
     if have.get("version") == version and have.get("schema") == str(SCHEMA):  # same patch: keep the slow stage's work
         old = connect()
@@ -293,10 +296,10 @@ def has_facts(db):
 
 
 def add_facts(version):
-    """Stage 3: one request per mission, for what advise.py goes by. Safe to stop, like the one before."""
+    """Stage 3: one request per mission that awards blueprints, for what advise.py goes by. The rest would be 1,300 more requests, too many for a volunteer-run site. Safe to stop, like the one before."""
     db = connect()
     db.execute("CREATE TABLE IF NOT EXISTS facts (mission TEXT PRIMARY KEY, data TEXT)")
-    todo = [r[0] for r in db.execute("SELECT id FROM mission WHERE id NOT IN (SELECT mission FROM facts)")]
+    todo = [r[0] for r in db.execute("SELECT id FROM mission WHERE id IN (SELECT mission FROM reward) AND id NOT IN (SELECT mission FROM facts)")]
     if todo:
         STATE.update(stage="Mission enemies and cargo", done=0, total=len(todo))
         sizes = {key: v.get("size_class") for v in pages("vehicles") for key in (v.get("class_name"), v.get("game_name"))}
@@ -332,7 +335,7 @@ def run(force=False):
         version = next(v["code"] for v in fetch("game-versions")["data"] if v["is_default"])
         have = read_meta()
         stale = time.time() - int(have.get("synced", 0)) > REFRESH_AFTER
-        if force or stale or have.get("version") != version or have.get("schema") != str(SCHEMA):
+        if force or stale or have.get("version") != version or have.get("schema") != str(SCHEMA) or have.get("missions") != "all":
             build(version)
         add_details(version)
         add_facts(version)

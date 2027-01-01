@@ -44,13 +44,26 @@ function redraw(part, about, nodes) {
   if (part.shows !== now) { part.shows = now; part.replaceChildren(...nodes().flat(9).filter(Boolean)); }
 }
 
+/* What SCHIT's own game data adds to the contract you track. The game itself only sends its title, giver, objective and time left. */
+function aboutJob(c, tracking) {
+  if (!tracking) return [];
+  if (!c) return [h("p", { class: "small soft" }, "SCHIT's game data doesn't have this contract, so this is all there is to show.")];
+  const tip = c.advice, fall = (name, title, ...body) => h("details", {}, h("summary", {}, title), ...body);
+  return [
+    h("dl", { class: "facts" }, fact("System", c.systems), fact("Pay", !c.pay ? "Not listed" : `${c.pay[0] === c.pay[1] ? num(c.pay[0]) : `${num(c.pay[0])} to ${num(c.pay[1])}`} aUEC`),
+      fact("Rank needed", c.min_rank && (c.max_rank && c.max_rank !== c.min_rank ? `${c.min_rank} to ${c.max_rank}` : c.min_rank)), fact("Reputation", c.reputation && `+${num(c.reputation)}`),
+      fact("Law", c.legal === 0 && h("span", { class: "warn" }, "Illegal")), fact("Shareable", c.shareable != null && (c.shareable ? "Yes" : "No")), fact("Alone?", tip && tip.solo), fact("Ship to bring", tip && tip.ship !== "Not clear" && tip.ship)),
+    c.description && fall("briefing", "Briefing", h("p", { class: "story" }, c.description)),
+    tip?.why.length > 0 && fall("why", "Why SCHIT says that", h("ul", {}, tip.why.map((w) => h("li", {}, w)))),
+    c.briefed && tip?.level == null && h("p", { class: "small soft" }, "SCHIT only downloads enemies and cargo for missions that award blueprints, so for this one go by the briefing."),
+    c.blueprints.length > 0 && fall("prints", `Blueprints it can award (${c.blueprints.length})`, h("ul", {}, c.blueprints.map((b) => h("li", {}, link("blueprint", b.id, b.name), b.chance != null && ` (up to ${+(b.chance * 100).toFixed(1)}%)`)))),
+    h("p", { class: "small soft" }, link("mission", c.id, "Open the mission"), !c.blueprints.length && ". It awards no blueprints", c.versions > 1 && `. It has ${c.versions} versions, and which one you have isn't certain`, "."),
+  ];
+}
+
 function advice(a) {
   if (!a?.playing) return [];
-  const c = a.contract;
   return [
-    c && [h("h2", {}, "Blueprints it can award"), c.blueprints.length ? h("ul", {}, c.blueprints.map((b) => h("li", {}, link("blueprint", b.id, b.name), b.chance != null && ` (up to ${+(b.chance * 100).toFixed(1)}%)`))) :
-      h("p", {}, "The game data lists none for this contract."),
-      h("p", { class: "small soft" }, link("mission", c.id, "Open the mission"), c.versions > 1 && `. It has ${c.versions} versions, and which one you have isn't certain.`)],
     h("h2", {}, "Nearest to you"),
     a.nearest.length ? table([["What", (n) => a.services[n.service]], ["Where", (n) => link("location", n.id, n.name)], ["Around", (n) => n.near],
       ["Distance", (n) => (n.here ? "You're here" : n.distance ? `${num(Math.round(n.distance))} Gm` : "Same area"), 1]], a.nearest) :
@@ -76,7 +89,7 @@ const remember = (id) => { chosen = id; try { localStorage.setItem("schit-live-s
 const words = { waiting: "Waiting for the game", refused: "The game refused the connection", connected: "In the menus", off: "Not set up yet", paused: "Telemetry is off. SCHIT isn't reading anything from your game." };
 
 export async function showLive() {
-  const top = h("div", {}), bottom = h("div", {}), line = h("p", { role: "status" }), setup = h("div", {}), alarm = h("div", { role: "status" });
+  const top = h("div", {}), job = h("div", { class: "job" }), bottom = h("div", {}), line = h("p", { role: "status" }), setup = h("div", {}), alarm = h("div", { role: "status" });
   // The ship list stays put while the rest is redrawn, or it would close as you choose.
   const ship = h("select", { onchange: () => { remember(ship.value); asked = 0; tick(); } }), routes = h("div", {});
   const market = fold("trades", "Best trades from here", h("div", { class: "filters" }, h("label", {}, "Ship", ship)), routes).el;
@@ -102,7 +115,7 @@ export async function showLive() {
     try { await send("commands", { on: commands.getAttribute("aria-checked") !== "true" }); await tick(); } catch (e) { line.textContent = e.message; }
     commands.disabled = false;
   } }, "Enable Send Commands");
-  const page = h("div", {}, h("h1", {}, "Live"), h("div", { class: "link" }, line, power, commands), alarm, top, run.el, dials.el, stones.el, market, finder.el, purse.el, bottom, setup);
+  const page = h("div", {}, h("h1", {}, "Live"), h("div", { class: "link" }, line, power, commands), alarm, top, job, run.el, dials.el, stones.el, market, finder.el, purse.el, bottom, setup);
   let version = "", key = "", seated = false, can = false, stock = null, asked = 0, setupFor = "", refuel = null;
   const warn = (now) => { dials.set(now, can, stock); redraw(alarm, now && [now.alerts, refuel], () => warnings(now?.alerts || [], refuel)); };
 
@@ -111,7 +124,7 @@ export async function showLive() {
     try { s = await api("live", { ship: picked() }); } catch (e) {
       const unpaired = e.message.includes("paired");
       power.hidden = commands.hidden = true; can = false; run.set(null);
-      redraw(top, false, () => []); bottom.replaceChildren(); showTrades(null); purse.set(null); stones.set(null); key = ""; refuel = null; warn(null);
+      redraw(top, false, () => []); redraw(job, null, () => []); bottom.replaceChildren(); showTrades(null); purse.set(null); stones.set(null); key = ""; refuel = null; warn(null);
       line.textContent = unpaired ? "This device isn't paired yet. On the computer SCHIT runs on, open Live and press “Show a code”." : e.message;
       if (unpaired && setupFor !== "pair") {
         setupFor = "pair";
@@ -140,11 +153,13 @@ export async function showLive() {
     redraw(top, playing && shown(s), () => (playing ? state(s) : []));
     const next = playing ? JSON.stringify([s.now.where, s.now.seat, s.now.ship?.flies, s.flown, s.now.balance, s.now.contract?.id, s.now.contract?.title, picked(), s.session?.began, s.session?.earned, s.session?.spent]) : "";
     purse.pass();
+    if (!s.now?.contract?.title || s.now.contract.title !== job.about) redraw(job, null, () => []); // the last contract's details go at once
     if (!next) { bottom.replaceChildren(); showTrades(null); purse.set(null); stones.set(null); key = ""; refuel = null; }
     else if (next !== key && Date.now() - asked > 3000) {
       const mine = asked = Date.now();
       try { const a = await api("live/nearby", { ship: picked() });
         if (asked !== mine) return; // another ship was picked meanwhile
+        job.about = s.now.contract?.title; redraw(job, [a.contract, job.about], () => aboutJob(a.contract, job.about));
         bottom.replaceChildren(...advice(a).flat(9).filter(Boolean)); showTrades(a); run.places(a.places); purse.set(a.money); stones.set(a.rocks); key = next; refuel = a.nearest?.find((n) => n.service === "refuel"); warn(s.now); } catch { /* the next tick tries again */ }
     }
     const want = s.tablet ? "none" : `${s.ready}${s.address}${s.tablets}`;

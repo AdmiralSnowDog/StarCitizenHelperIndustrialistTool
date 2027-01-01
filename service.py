@@ -208,6 +208,8 @@ def missions(db, q):
         args.append(q["scope"])
     if q.get("all") != "1":
         where.append("released")
+    if q.get("any") != "1":
+        where.append("id IN (SELECT mission FROM reward)")
     if having:
         args.append(f"{'-1' if q['alone'] == 'unclear' else q['alone']} %")
     found = paged(db, f"""SELECT min(id) AS id, title, faction, scope, systems, legal, released, count(*) AS variants, hardest({facts}, description) AS alone,
@@ -529,6 +531,11 @@ def live_nearby(picked=None):
         db = sync.connect()
         try:
             out["contract"] = now["contract"] and nearby.contract(db, now["contract"])
+            if out["contract"]:
+                said = list(advice(db, out["contract"].pop("ids")).values())  # the hardest version, when it could be several
+                out["contract"]["briefed"] = not said  # no enemies or cargo downloaded for a mission without blueprints, so only its briefing can say
+                said = said or [advise.advise(advise.facts({}, {}), out["contract"]["description"])]
+                out["contract"]["advice"] = max(said, key=lambda a: -1 if a["level"] is None else a["level"], default=None)
             out["rocks"] = nearby.rocks(db, now["where"], "Ship" if now["ship"] is None or now["ship"]["flies"] else "Vehicle") if now["seat"] else None
         finally:
             db.close()

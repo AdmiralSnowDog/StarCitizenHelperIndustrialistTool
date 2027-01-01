@@ -152,7 +152,7 @@ async function blueprints(args) {
 const chance = (m) => (m.chance_max == null ? "Unknown" : m.chance_min === m.chance_max ? pct(m.chance_max * 100) : `${pct(m.chance_min * 100)} to ${pct(m.chance_max * 100)}`);
 const ranks = (m) => (m.ranks ? m.ranks.split(",").join(", ") : "Any");
 /* How hard a mission is alone, by SCHIT's own estimate. */
-const alone = (m) => (!m.advice ? "Not downloaded yet" : h("span", { class: ["good", null, "warn"][m.advice.level] || "soft" }, m.advice.solo, m.varies && h("span", { class: "soft small under" }, "Some versions are easier")));
+const alone = (m) => (!m.advice ? (m.blueprints === 0 ? "Not checked" : "Not downloaded yet") : h("span", { class: ["good", null, "warn"][m.advice.level] || "soft" }, m.advice.solo, m.varies && h("span", { class: "soft small under" }, "Some versions are easier")));
 const legal = (m) => (m.legal ? "Legal" : h("span", { class: "warn" }, "Illegal"));
 
 async function blueprint(id) {
@@ -187,14 +187,14 @@ const effect = (x) => (x == null ? "?" : `${x >= 1 ? "+" : "−"}${+Math.abs((x 
 
 async function missions(args) {
   const data = await api("missions", args);
-  return h("div", {}, h("h1", {}, "Missions that award blueprints"),
-    filters("missions", args, [["q", "Mission, giver or blueprint"], ["system", "System", any(["Stanton", "Pyro", "Nyx"])], ["scope", "Kind", any(info?.scopes)], ["alone", "Alone?", [["", "Any"], ["0", "Solo"], ["1", "Solo if experienced"], ["2", "Bring a group"], ["unclear", "Not clear"]]], ["all", "Include missions not in the game now", "check"]]),
+  return h("div", {}, h("h1", {}, args.any === "1" ? "Missions" : "Missions that award blueprints"),
+    filters("missions", args, [["q", "Mission, giver or blueprint"], ["system", "System", any(["Stanton", "Pyro", "Nyx"])], ["scope", "Kind", any(info?.scopes)], ["alone", "Alone?", [["", "Any"], ["0", "Solo"], ["1", "Solo if experienced"], ["2", "Bring a group"], ["unclear", "Not clear"]]], ["any", "Include missions without blueprints", "check"], ["all", "Include missions not in the game now", "check"]]),
     h("p", { class: "soft" }, plural(data.total, "mission")),
     data.items.length > 0 && table([
       ["Mission", (m) => link("mission", m.id, m.title)], ["For", (m) => m.faction || "Unknown"], ["Kind", (m) => m.scope || "Unknown"],
       ["System", (m) => m.systems || "Not stated"], ["Starting rank", ranks], ["Alone?", alone], ["Law", legal], ["Blueprints", (m) => num(m.blueprints), 1],
     ], data.items), pager("missions", args, data),
-    h("p", { class: "small soft" }, "“Alone?” is SCHIT's estimate, for the hardest version of each mission. Open one for the reasons."));
+    h("p", { class: "small soft" }, "“Alone?” is SCHIT's estimate, for the hardest version of each mission. Open one for the reasons. It is only worked out for missions that award blueprints."));
 }
 
 async function mission(id) {

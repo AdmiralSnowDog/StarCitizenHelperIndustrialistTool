@@ -25,7 +25,7 @@ Without Docker: `python3 service.py` (Python 3.9 or newer). Only the Live page n
 
 - **Search** across blueprints, ores, mining places and missions.
 - **Blueprints**: ingredients, craft time, best mining places for each ingredient, missions that award it, and drop chances.
-- **Missions**: who gives them, rank needed, every blueprint they can award, and an estimate of whether you can do it alone and what ship to bring.
+- **Missions**: who gives them, rank needed, every blueprint they can award (tick a box for the ones that award none), and an estimate of whether you can do it alone and what ship to bring.
 - **Ores**: where each one is, its share of rocks there, and its scan signature.
 - **Refinery**: what a load of ore yields and earns at every refinery and with every method, with fees and times where they have been measured
   or you type in a quote. It also suggests a method for your load, and how to set the job up.
@@ -35,7 +35,7 @@ Without Docker: `python3 service.py` (Python 3.9 or newer). Only the Live page n
 - **Live**: your own game as you play. Where you are, your balance and tracked contract, drawn dials for your ship (hull, each shield,
   landing gear, flight mode, VTOL, doors, headlights, LAMP night vision (and whether the ship has it), which systems have power, the flight assists, missile mode, a turret's guns when you're in one, anything set unusually such as G-safe off, G-force, heading, height, fuel, quantum drive, boost, weapons,
   countermeasures and warning lamps) and your health, temperature and surroundings, with the nearest services, the best
-  trades from there and the blueprints the contract can award. While you scan or mine, it lists the rocks around you and the number each shows on your scanner. A switch at the top turns telemetry off and on without forgetting the passphrase. Look up any ship by name to compare it with yours, including whether its shield is one bubble or four sides, or open a player's public RSI page from their handle. It graphs your balance this session, with what you
+  trades from there. Your tracked contract shows its pay, rank, reputation, briefing and possible blueprints, when the game data has them. While you scan or mine, it lists the rocks around you and the number each shows on your scanner. A switch at the top turns telemetry off and on without forgetting the passphrase. Look up any ship by name to compare it with yours, including whether its shield is one bubble or four sides, or open a player's public RSI page from their handle. It graphs your balance this session, with what you
   earned and spent, when and where. An hour away from the game, or restarting SCHIT, starts a new session. Pick a ship to see its trades before you call it up. It warns you of a stall, when fuel, food or water is low, when your tracked contract
   is about to run out, and when you have a CrimeStat, and when the air around you isn't breathable. The game
   doesn't share whether your helmet is on. Setup is below.

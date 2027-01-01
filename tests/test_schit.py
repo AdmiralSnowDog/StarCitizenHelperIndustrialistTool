@@ -70,8 +70,10 @@ def fake_fetch(path, **params):
         unlocks = [{"debug_name": "key_m1", "title": "Need Salvagers", "chance": 0.25, "web_url": "https://x/m"}] if uid == "bp1" else []
         return {"data": {**BLUEPRINT, "uuid": uid, "requirement_groups": [], "unlocking_missions": unlocks}}
     if path == "missions":
-        return page([mission("m1", "Need Salvagers"), mission("m2", "<= UNINITIALIZED =>"), mission("m3", "Old Job", released=False)])
+        return page([mission("m1", "Need Salvagers"), mission("m2", "<= UNINITIALIZED =>"), mission("m3", "Old Job", released=False),
+                     {**mission("m4", "Retake Boarded Vessel"), "blueprints": None, "reward_min": 1000, "reward_max": 3000}, {**mission("m5", "Cut Job", released=False), "blueprints": None}])
     if path.startswith("missions/"):
+        assert path != "missions/m4", "no request of its own for a mission without blueprints"
         return {"data": {"mission_type": "Salvage"}}
     if path == "vehicles":
         return page([{"class_name": "BIG", "game_name": "Big", "size_class": 6}])
@@ -1087,6 +1089,27 @@ class Service(unittest.TestCase):
         self.assertEqual(code, 200, body)
         return body
 
+    def test_the_contract_you_track(self):
+        db = sync.connect()
+        self.addCleanup(db.close)
+        sent = lambda **kw: nearby.contract(db, {"id": "", "title": "", "giver": "", **kw})
+        got = sent(id="M4", title="whatever")
+        self.assertEqual((got["title"], got["pay"], got["versions"], got["blueprints"], got["ids"]), ("Retake Boarded Vessel", [1000, 3000], 1, [], ["m4"]))
+        self.assertEqual(got["scope"], "Salvage")
+        game = live.Game()
+        said = lambda title: (game.hear(frame(contract=pb((1, len(title)), (2, pb((2, title)))))), service.live_nearby()["contract"])[1]
+        with mock.patch.object(live, "GAME", game), mock.patch.object(trade, "_data", {}):
+            bare, prints = said("Retake Boarded Vessel"), said("Need Salvagers")
+            self.assertEqual((bare["briefed"], prints["briefed"], prints["advice"]["solo"], "ids" in bare), (True, False, "Solo", False))
+            self.assertIsNone(said("Nothing like it"))
+        self.assertEqual([b["id"] for b in sent(title="Need Salvagers")["blueprints"]], ["bp1"])
+        self.assertIsNone(sent(title="Nothing like it"))
+        with self.subTest("versions that differ"):
+            db.execute("INSERT INTO mission SELECT 'm9', 'k9', title, giver, faction, description, scope, legal, released, systems, 'Other', max_rank, 500, 500, reputation, minutes, once, shareable, url FROM mission WHERE id = 'm4'")
+            both = sent(title="Retake Boarded Vessel")
+            self.assertEqual((both["versions"], both["min_rank"], both["pay"], both["scope"]), (2, None, [500, 3000], got["scope"]))
+            db.rollback()
+
     def test_before_the_first_download(self):
         self.assertEqual(self.early[0], 503)
 
@@ -1119,6 +1142,8 @@ class Service(unittest.TestCase):
         self.assertEqual(len(names("ingredient=Beryl")), 2)
         self.assertEqual(self.ok("/api/missions")["total"], 2)
         self.assertEqual(self.ok("/api/missions?all=1")["total"], 3)
+        self.assertEqual(self.ok("/api/missions?any=1")["total"], 3, "with the ones that award no blueprints")
+        self.assertEqual(self.ok("/api/missions?any=1&all=1")["total"], 4, "but not those that are also gone from the game")
         self.assertEqual(self.ok("/api/missions?q=omnisky")["total"], 2, "missions are found by the blueprint they award")
         self.assertEqual(self.ok("/api/missions?system=Nyx")["total"], 0)
         self.assertEqual([self.ok(f"/api/missions?alone={a}")["total"] for a in ("0", "1", "2", "unclear")], [2, 0, 0, 0])

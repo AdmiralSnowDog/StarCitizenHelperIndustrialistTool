@@ -360,7 +360,7 @@ tr.pick { cursor: pointer; }
 .results li a:hover { text-decoration: underline; }
 .results li span { display: block; color: var(--soft); font-size: .85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pager { display: flex; gap: .7rem; align-items: center; margin-top: 1rem; }
-.story { white-space: pre-line; }
+.story { white-space: pre-line; max-width: 70ch; } .job details { margin: .5rem 0; }
 .mapgrid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 1.5rem; align-items: start; }
 .mapgrid > * { min-width: 0; }
 .tall { max-height: 560px; overflow: auto; }
