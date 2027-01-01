@@ -415,8 +415,8 @@ def pb(*fields):
     return out
 
 
-def frame(sequence=1, path=("Stanton", "Hurston", "Everus Harbor"), balance=5000, contract=None, ship="RSI Hauler", state=3, vitals=(), around=None, crime=0, fuel=(0.5,), kind=1, clock=0, dials=(), more=(), settings=None, weapons=None, seat=0, shaker=0.0, chair="", role=0):
-    where = pb(*[(1, pb((1, "x"), (2, p))) for p in path], (3, True))
+def frame(sequence=1, path=("Stanton", "Hurston", "Everus Harbor"), balance=5000, contract=None, ship="RSI Hauler", state=3, vitals=(), around=None, crime=0, fuel=(0.5,), kind=1, clock=0, dials=(), more=(), settings=None, weapons=None, seat=0, shaker=0.0, chair="", role=0, truce=True):
+    where = pb(*[(1, pb((1, "x"), (2, p))) for p in path], *([(3, True)] if truce else []))
     actor = pb((1, pb((1, pb((1, 50.0), (2, 100.0))), *vitals)), (2, pb((1, 3), (4, balance), (5, seat), (2, role), (3, chair), (6, where), (8, crime), *([(7, contract)] if contract else []))), *([(3, around)] if around is not None else []))
     vehicle = pb((2, pb((1, ship or ""), (4, kind), (8, pb((3, pb((1, 120.0), *enumerate(fuel, 2), *dials)), (1, pb((1, False), (2, 3))), *([(2, settings)] if settings else []))), (10, pb((1, 0.25))), *more, (99, "new in a later version"))))
     return pb((1, pb((1, sequence), (2, clock))), (9, pb((1, state))), (6, actor), *([(3, vehicle)] if ship else []), *([(4, weapons)] if weapons else []), *([(7, pb((5, shaker)))] if shaker else []))
@@ -813,6 +813,12 @@ class Live(unittest.TestCase):
         names = [a for to in live.COMMANDS.values() for a in to.values()]
         self.assertFalse([a for a in names if re.search("eject|destruct|exit|jettison|toggle|cycle|emote|power", a)])
         self.assertEqual(len(names), len(set(names)))
+
+    def test_armistice(self):
+        self.game.hear(frame(1))
+        self.assertTrue(self.game.snapshot()["now"]["armistice"])
+        self.game.hear(frame(2, truce=False))
+        self.assertFalse(self.game.snapshot()["now"]["armistice"], "the game leaves a no out")
 
     def test_in_a_turret(self):
         guns = lambda left=(): pb((4, pb((1, "KLWE_LaserRepeater_S5_1000000000001"), (2, True), (3, True))), (5, pb((1, 1), *left)), (5, pb((1, 2))))

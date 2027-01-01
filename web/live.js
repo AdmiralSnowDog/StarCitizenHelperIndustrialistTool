@@ -20,20 +20,23 @@ const fact = (name, value) => (value ? h("div", {}, h("dt", {}, name), h("dd", {
 const left = (n) => (n.contract?.ends ? Math.round((n.contract.ends - Date.now()) / 60000) * 60 : 0); // whole minutes, in seconds
 
 /* Everything `state` draws from. */
-const shown = (s) => { const n = s.now; return [n.where, !!n.ship, s.flown, n.balance, s.session?.gained, s.session?.hour, n.crime, n.armistice, n.breathable, n.contract, left(n)]; };
+const shown = (s) => { const n = s.now; return [n.where, !!n.ship, s.flown, n.balance, s.session?.gained, s.session?.hour, n.crime, n.breathable, n.contract, left(n)]; };
 
 function state(s) {
   const n = s.now, ship = n.ship, earned = s.session;
   const ends = left(n);
   return [
     h("dl", { class: "facts" }, fact("Where", n.where.slice(-2).reverse().join(", ") || "Unknown"), fact("Ship", ship ? null : s.flown ? `On foot. Last flew ${s.flown}` : "On foot"),
-      fact("Balance", `${num(n.balance)} aUEC`), fact("This session", earned && change(earned.gained)), fact("Per hour", earned?.hour != null ? change(earned.hour) : null), fact("CrimeStat", n.crime ? h("span", { class: "warn" }, num(n.crime)) : "None"), fact("Armistice zone", n.armistice ? "Yes" : "No"),
+      fact("Balance", `${num(n.balance)} aUEC`), fact("This session", earned && change(earned.gained)), fact("Per hour", earned?.hour != null ? change(earned.hour) : null), fact("CrimeStat", n.crime ? h("span", { class: "warn" }, num(n.crime)) : "None"),
       fact("Air", n.breathable == null ? null : n.breathable ? "Breathable" : h("span", { class: "warn" }, "Not breathable"))),
     n.contract && n.contract.title && [h("h2", {}, "Your contract"), h("p", {}, h("strong", {}, n.contract.title), n.contract.giver && `, for ${n.contract.giver}`),
       n.contract.objective && h("p", {}, n.contract.objective),
       h("p", { class: "soft" }, n.contract.total > 0 && `${n.contract.done} of ${plural(n.contract.total, "objective")} done. `, ends > 0 && `${time(ends)} left.`)],
   ];
 }
+
+/* Whether you're in an armistice zone. Said only when the game names where you are: it leaves out a "no", which would look the same as not knowing. */
+const truce = (on) => (on == null ? [] : [h("p", { class: "truce", "data-on": String(on) }, h("strong", {}, on ? "Armistice zone" : "No armistice"), on ? "Weapons are blocked here" : "Weapons are not blocked here")]);
 
 const warnings = (list, refuel) => (list.length ? [h("ul", { class: "alerts" }, list.map((a) => h("li", { class: a.urgent && "urgent" }, h("strong", {}, a.urgent ? "Urgent: " : "Warning: "), a.text,
   ["quantum", "hydrogen"].includes(a.what) && refuel && (refuel.here ? [". You can refuel here, at ", link("location", refuel.id, refuel.name)] : [". Nearest refuel: ", link("location", refuel.id, refuel.name)]))))] : []);
@@ -102,9 +105,10 @@ export async function showLive() {
     try { await send("commands", { on: commands.getAttribute("aria-checked") !== "true" }); await tick(); } catch (e) { line.textContent = e.message; }
     commands.disabled = false;
   } }, "Enable Send Commands");
-  const page = h("div", {}, h("h1", {}, "Live"), h("div", { class: "link" }, line, power, commands), alarm, top, run.el, dials.el, stones.el, market, finder.el, purse.el, bottom, setup);
+  const zone = h("div", { role: "status" });
+  const page = h("div", {}, h("h1", {}, "Live"), h("div", { class: "link" }, line, power, commands), zone, alarm, top, run.el, dials.el, stones.el, market, finder.el, purse.el, bottom, setup);
   let version = "", key = "", seated = false, can = false, stock = null, asked = 0, setupFor = "", refuel = null;
-  const warn = (now) => { dials.set(now, can, stock); redraw(alarm, now && [now.alerts, refuel], () => warnings(now?.alerts || [], refuel)); };
+  const warn = (now) => { dials.set(now, can, stock); const peace = now?.playing && now.where.length ? Boolean(now.armistice) : null; redraw(zone, [peace], () => truce(peace)); redraw(alarm, now && [now.alerts, refuel], () => warnings(now?.alerts || [], refuel)); };
 
   const tick = async () => {
     let s;

@@ -347,6 +347,7 @@ tr.pick { cursor: pointer; }
 .lamps [data-flash="true"] i { animation: flash 1s steps(2, jump-none) infinite; }
 @keyframes flash { to { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { :is(.tile, .flying) * { transition: none !important; } .lamps i { animation: none !important; } }
+.truce { margin: .7rem 0 0; padding: .4rem .9rem; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .8rem; border: 1px solid var(--line); border-left: 6px solid var(--warn); border-radius: var(--radius); background: var(--card); } .truce strong { font: 600 1.15rem var(--head); color: var(--warn); } .truce[data-on="true"] { border-color: var(--good); } .truce[data-on="true"] strong { color: var(--good); }
 .alerts { list-style: none; margin: .7rem 0; padding: 0; display: flex; flex-wrap: wrap; gap: .4rem; }
 .alerts li { padding: .25rem .7rem; border: 2px solid var(--warn); }
 .alerts .urgent { background: var(--warn); color: var(--page); }
