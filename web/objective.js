@@ -19,7 +19,7 @@ export function fold(name, title, ...body) {
 
 export function objective(refresh) {
   const wrong = h("p", { class: "warn", role: "alert" }), body = h("div", {}), places = h("datalist", { id: "run-places" });
-  let shown = "", listed = 0, editing = false, last = [];
+  let shown = "", listed = 0, editing = false, asked = false, last = [];
   const change = async (sent) => {
     wrong.textContent = "";
     try { await send("route", sent); shown = ""; await refresh(); return true; } catch (e) { wrong.textContent = e.message; return false; }
@@ -29,13 +29,18 @@ export function objective(refresh) {
     h("form", { class: "filters", onsubmit: async (e) => {
       e.preventDefault();
       const form = e.target, v = Object.fromEntries(new FormData(form));
-      if (await change({ mission: v.mission, from: v.from, to: v.to, scu: Number(v.scu) })) { form.reset(); adder.open = false; }
+      if (await change({ mission: v.mission, from: v.from, to: v.to, scu: Number(v.scu) })) { form.reset(); adder.open = asked = false; }
     } }, field("mission", "What", { required: true, maxlength: 60, placeholder: "Such as Quartz for Covalex" }), field("from", "Pick up at (empty if aboard)", { list: "run-places" }), field("to", "Deliver to", { list: "run-places", required: true }),
     field("scu", "SCU", { type: "number", min: 0, max: 100000, value: 0, required: true }), h("button", {}, "Add")),
     h("p", { class: "small soft" }, "The game only shares the contract you're tracking, so add other accepted missions here."), places);
   // Amounts, Remove and the rest stay out of the way until they're wanted: following a plan only needs the next step.
   const editor = (on) => { editing = on; edit.setAttribute("aria-pressed", String(on)); };
   const edit = h("button", { type: "button", "aria-pressed": "false", onclick: () => { editor(!editing); panel.set(...last); } }, "Edit plan");
+  // With nothing planned the section stays out of sight, and this brings up its form.
+  const add = h("button", { type: "button", class: "small", hidden: true, "aria-pressed": "false", onclick: () => {
+    asked = !asked; panel.set(...last);
+    if (asked) { el.open = adder.open = true; adder.querySelector("input").focus(); }
+  } }, "Add mission cargo");
   const { el, extra } = fold("runs", "Route plan", body, wrong, h("div", { class: "tools" }, edit, adder));
   el.classList.add("run");
   el.hidden = true;
@@ -45,15 +50,19 @@ export function objective(refresh) {
   const away = (stop, first, since) => (first && since && stop.distance != null ? `${num(Math.round(stop.distance))} Gm from ${since}` : stop.here ? h("strong", { class: "good" }, "You're here") : stop.distance ? `${num(Math.round(stop.distance))} Gm ${first ? "away" : "on"}` : stop.distance === 0 ? "In the same area" : "Distance not known");
   const amount = (a) => h("label", {}, h("input", { type: "number", min: 1, max: 100000, value: a.scu, "aria-label": `SCU of ${a.name}`, onchange: (e) => { const scu = Number(e.target.value); e.target.blur(); change({ id: a.id, scu }); } }), " SCU");
 
-  const panel = { el, places(names) {
+  const panel = { el, add, places(names) {
     if (names && names.length !== listed) { listed = names.length; places.replaceChildren(...names.map((value) => h("option", { value }))); }
   }, set(runs, now, tablet) {
-    const balance = now?.balance || 0, contract = now?.contract, state = JSON.stringify([runs, balance, contract?.title, contract?.objective, tablet, editing]);
+    const balance = now?.balance || 0, contract = now?.contract, state = JSON.stringify([runs, balance, contract?.title, contract?.objective, tablet, editing, asked, !now]);
     last = [runs, now, tablet];
     // Leave the plan alone while an amount is being typed.
     if (state === shown || (body.contains(document.activeElement) && document.activeElement.tagName === "INPUT")) return;
     shown = state;
-    el.hidden = !runs || (!now && !runs.items.length);
+    const empty = !runs?.items.length && !(now && runs?.plan.stops.length);
+    add.hidden = !runs || !now || !empty || tablet;
+    if (add.hidden) asked = false;
+    add.setAttribute("aria-pressed", String(asked));
+    el.hidden = empty && !asked;
     if (el.hidden) return;
     adder.hidden = tablet;
     edit.hidden = tablet || !runs.items.length;
@@ -79,7 +88,7 @@ export function objective(refresh) {
       plan.trips && h("p", { class: "warn" }, plan.trips === "extra" ? `It doesn't all fit in ${num(plan.hold)} SCU at once, so this makes an extra trip. To do it in one, edit the plan and lower an amount.` : `This is more than your ship's ${num(plan.hold)} SCU. Edit the plan and lower an amount to fit.`),
       short && h("p", { class: "warn" }, `You'd be about ${num(short[1])} aUEC short at ${short[0]}.`),
       stops.length > 0 && h("ol", {}, ...stops),
-      !items.length && !stops.length && h("p", { class: "soft" }, "Nothing planned. Press “Load in Live” on a trade route", !tablet && ", or add mission cargo", "."),
+      !items.length && !stops.length && h("p", { class: "soft" }, "Nothing planned. Press “Load in Live” on a trade route, or add mission cargo."),
       ...done.map((r) => h("div", { class: "link done" }, h("span", {}, h("strong", {}, `${r.name}: done `), r.kind !== "mission" && (r.spent > 0 && r.got > 0 ? h("span", { class: r.got >= r.spent ? "good" : "warn" }, signed(r.got - r.spent)) : h("span", { class: "soft" }, `about ${signed(r.scu * r.sell - r.cost)}`))),
         !tablet && [r.kind !== "mission" && button("Run it again", { id: r.id, stage: 0 }, r.name), button("Remove", { id: r.id, clear: true }, r.name)])),
       editing && items.length > 1 && h("div", { class: "link" }, button("Clear all", { clear: true })),

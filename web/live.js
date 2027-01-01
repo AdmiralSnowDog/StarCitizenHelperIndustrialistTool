@@ -57,19 +57,20 @@ function board() {
   };
   const draw = (c, j, tablet) => {
     const known = about[j.key], where = known && (known.place ? `${known.place.name}, ${known.place.system}` : known.about?.systems ? `${known.about.systems} system` : "Location not given");
-    const ends = left(j), ago = j.seen && Math.floor((Date.now() - j.seen) / 60000) * 60, over = !j.tracked && (j.over || j.total > 0 && j.done >= j.total);
+    const ends = left(j), ago = j.seen && Math.floor((Date.now() - j.seen) / 60000) * 60;
     if (c.tracked !== j.tracked) { c.tracked = j.tracked; c.el.classList.toggle("tracked", j.tracked); }
-    redraw(c.head, [j.title, j.tracked, j.objective, j.done, j.total, ends, ago, where, over], () => [
+    redraw(c.head, [j.title, j.tracked, j.objective, j.done, j.total, ends, ago, where], () => [
       h("span", { class: "row" }, h("strong", {}, j.title), j.tracked && h("span", { class: "tag" }, "Tracked"), h("span", { class: "gap" }), steps(j),
         ends > 0 && h("span", { class: "small" }, `${time(ends)} left`), !j.tracked && h("span", { class: "small soft" }, ago ? `Seen ${time(ago)} ago` : "Seen just now")),
-      h("span", { class: "row small" }, where && h("span", { class: "pin" }, where), over ? h("span", { class: "good" }, "Probably finished") : h("span", { class: "soft" }, j.objective || "No objective shown"))]);
+      h("span", { class: "row small" }, where && h("span", { class: "pin" }, where), h("span", { class: "soft" }, j.objective || "No objective shown"))]);
     redraw(c.body, [j.giver, j.tracked, tablet, known], () => [aboutJob(known, j.giver),
       !j.tracked && !tablet && h("p", {}, h("button", { type: "button", onclick: async () => { note.textContent = ""; try { await send("drop", { key: j.key }); c.el.remove(); cards.delete(j.key); } catch (e) { note.textContent = e.message; } } }, "Remove from list"))]);
   };
   return {
     el,
-    set(jobs, tablet) {
-      el.hidden = !jobs;
+    set(all, tablet) {
+      const jobs = all?.filter((j) => j.tracked || !j.over); // the probably finished ones are left to the log, and come back if they're tracked again
+      el.hidden = !jobs?.length;
       if (!jobs) return;
       for (const [key, c] of cards) if (!jobs.some((j) => j.key === key)) { c.el.remove(); cards.delete(key); }
       jobs.forEach((j, i) => {
@@ -78,9 +79,9 @@ function board() {
         draw(c, j, tablet);
         if (list.children[i] !== c.el) list.insertBefore(c.el, list.children[i] || null);
       });
-      const now = jobs.find((j) => j.tracked), says = jobs.length ? `${num(jobs.length)}${now ? `, tracking ${now.title}` : ", none tracked"}` : "";
+      const now = jobs.find((j) => j.tracked), says = `${num(jobs.length)}${now ? `, tracking ${now.title}` : ", none tracked"}`;
       if (extra.textContent !== says) extra.textContent = says;
-      const tip = jobs.some((j) => !j.tracked) ? "Only the tracked mission is live. The others show what was last seen, so remove them when they're over." : "The game only shares the mission you're tracking. Track another in your mobiGlas to add it here.";
+      const tip = jobs.some((j) => !j.tracked) ? "Only the tracked mission is live. The others show what was last seen, so remove any that are over." : "The game only shares the mission you're tracking. Track another in your mobiGlas to add it here.";
       if (hint.textContent !== tip) hint.textContent = tip;
     },
     know(more) { about = more; },
@@ -159,7 +160,7 @@ export async function showLive() {
     try { await send("commands", { on: commands.getAttribute("aria-checked") !== "true" }); await tick(); } catch (e) { line.textContent = e.message; }
     commands.disabled = false;
   } }, "Enable Send Commands");
-  const page = h("div", {}, h("h1", {}, "Live"), h("div", { class: "link" }, line, power, commands), alarm, top, jobs.el, run.el, dials.el, stones.el, market, finder.el, purse.el, bottom, setup);
+  const page = h("div", {}, h("h1", {}, "Live"), h("div", { class: "link" }, line, power, commands, run.add), alarm, top, jobs.el, run.el, dials.el, stones.el, market, finder.el, purse.el, bottom, setup);
   let version = "", key = "", seated = false, can = false, stock = null, asked = 0, setupFor = "", refuel = null;
   const warn = (now) => { dials.set(now, can, stock); redraw(alarm, now && [now.alerts, refuel], () => warnings(now?.alerts || [], refuel)); };
 
